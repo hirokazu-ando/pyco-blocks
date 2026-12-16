@@ -36,6 +36,7 @@ OUT = Path(__file__).resolve().parent.parent / "js" / "circuit_parts_data.js"
 TARGETS = [
     {"tag": "wokwi-led", "attrs": {"color": "red", "value": "1", "flip": ""}},
     {"tag": "wokwi-resistor", "attrs": {"value": "330"}},
+    {"tag": "wokwi-resistor", "key": "wokwi-resistor-10k", "attrs": {"value": "10000"}},
     {"tag": "wokwi-pushbutton", "attrs": {"color": "green"}},
     {"tag": "wokwi-pushbutton-6mm", "attrs": {"color": "green"}},
     # ---- フェーズ2 ----
@@ -108,13 +109,15 @@ window.__ERR__ = null;
       if (vb) { const p = vb.trim().split(/\\s+/).map(Number); minx = p[0]; miny = p[1]; vbw = p[2]; vbh = p[3]; }
       const sx = cssW / vbw, sy = cssH / vbh;
       // inner を pin-px 空間へ写す <g> で包む（scale してから viewBox 原点を移動）
-      const norm = '<g transform="scale(' + sx + ',' + sy + ') translate(' +
+      let norm = '<g transform="scale(' + sx + ',' + sy + ') translate(' +
                    (-minx) + ',' + (-miny) + ')">' + svg.innerHTML + '</g>';
+      // flip は CSS の左右反転なので innerHTML に残らない。pinInfo は反転後の座標なので絵も反転して合わせる
+      if ('flip' in t.attrs) norm = '<g transform="translate(' + cssW + ',0) scale(-1,1)">' + norm + '</g>';
       const pins = {};
       for (const p of (el.pinInfo || [])) {
         pins[p.name] = { x: p.x, y: p.y, signals: (p.signals || []) };
       }
-      out[t.tag] = { w: cssW, h: cssH, inner: norm, pins };
+      out[t.key || t.tag] = { w: cssW, h: cssH, inner: norm, pins };
     }
     window.__RESULT__ = out;
   } catch (e) { window.__ERR__ = String(e) + '\\n' + (e.stack||''); }

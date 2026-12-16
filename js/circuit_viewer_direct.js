@@ -328,7 +328,7 @@
       var u = g.art('wokwi-pushbutton-6mm', id, { s: s, pin: inPin, at: [0, 0], rot: f ? 2 : 0, dirs: { '1.l': LEFT, '2.l': LEFT, '1.r': RIGHT, '2.r': RIGHT } });
       g.name(u, 'ボタン' + (c.pull === 'PULLUP_INT' ? '（内部プルアップ）' : ''));
       if (c.res) {   // 外付けの抵抗は、ボタンの外側（基板と反対の脚）からまっすぐ延ばす
-        var y = f ? -36 : 36, r = g.art('wokwi-resistor', c.res.compId, { s: 66 / 58.8, pin: '1', at: [k * 78, y], rot: z === 'L' ? 2 : 0, dirs: { '1': LEFT, '2': RIGHT } });
+        var y = f ? -36 : 36, r = g.art('wokwi-resistor-10k', c.res.compId, { s: 66 / 58.8, pin: '1', at: [k * 78, y], rot: z === 'L' ? 2 : 0, dirs: { '1': LEFT, '2': RIGHT } });
         g.terms[c.res.compId + '.1'].stub = 6;
         g.name(r, c.res.pull === 'PULLDOWN_EXT' ? '抵抗（プルダウン）' : '抵抗（プルアップ）', { x: k * 114 });
       }

@@ -607,31 +607,37 @@
         chk(c, 'LED: アノードとカソードは非短絡', not(same(leg + col, leg + (col + 1))));
       },
 
-      BTN: function (c) {               // 溝またぎ。信号ピンのある側の2本足を信号に使う
+      BTN: function (c) {               // 溝またぎ。溝をはさんで向かい合う2本は中でつながっている。左の列＝信号、右の列＝電源側
         var col = pl.col[c.compId], art = PARTS['wokwi-pushbutton-6mm'], g = pico.pin(c.pins.SIG.gp);
         if (!art) return ghost(c);
         var s = 1.35, sb = g && g.band === 'T' ? 'T' : 'B', ob = sb === 'T' ? 'B' : 'T', sr = sb === 'T' ? 'e' : 'f', or = sb === 'T' ? 'f' : 'e';
         var mx = (art.pins['1.l'].x + art.pins['1.r'].x) / 2, my = (art.pins['1.l'].y + art.pins['2.l'].y) / 2;
-        var a = put(placePartAt('wokwi-pushbutton-6mm', c.compId, (P['e' + col].x + P['e' + (col + 2)].x) / 2 - s * mx, (P['e' + col].y + P['f' + col].y) / 2 - s * my, s, P));
-        body(a.bbox, 4);
-        var ph = { '1.l': 'e' + col, '1.r': 'e' + (col + 2), '2.l': 'f' + col, '2.r': 'f' + (col + 2) };
-        Object.keys(ph).forEach(function (k) { var q = P[c.compId + '.' + k]; pre.push(function () { return stub(q, P[ph[k]]); }); use(ph[k]); });
-        links.push(['e' + col, 'e' + (col + 2)], ['f' + col, 'f' + (col + 2)]);          // いつもつながっている足どうし
-        var both = column(col, sb).concat(column(col + 2, sb)), other = column(col, ob).concat(column(col + 2, ob));
+        var cx = (P['e' + col].x + P['e' + (col + 2)].x) / 2, cy = (P['e' + col].y + P['f' + col].y) / 2, prefix = 'p' + (_uid++) + '_';
+        put({ draw: function () {        // 足が上下に出るよう 90度まわす
+          return '<g class="cv-comp" data-comp-id="' + c.compId + '"><g transform="translate(' + r2(cx) + ',' + r2(cy) + ') rotate(90) scale(' + s + ') translate(' + r2(-mx) + ',' + r2(-my) + ')">' + nsIds(art.inner, prefix) + '</g></g>';
+        } });
+        body({ x0: cx - s * art.h / 2, y0: cy - s * art.w / 2, x1: cx + s * art.h / 2, y1: cy + s * art.w / 2 }, 4);
+        var ph = { '1.l': 'e' + (col + 2), '1.r': 'f' + (col + 2), '2.l': 'e' + col, '2.r': 'f' + col };
+        Object.keys(ph).forEach(function (k) {
+          var q = art.pins[k], a = { x: cx - s * (q.y - my), y: cy + s * (q.x - mx) };
+          P[c.compId + '.' + k] = a; pre.push(function () { return stub(a, P[ph[k]]); }); use(ph[k]);
+        });
+        links.push(['e' + col, 'f' + col], ['e' + (col + 2), 'f' + (col + 2)]);          // いつもつながっている足どうし
+        var both = column(col, sb), other = column(col + 2, ob);
         extra[parseInt(c.pins.SIG.gp)] = both;
         wire(c.compId + ':SIG', sig(c.pins.SIG.gp), gpHoles(c.pins.SIG.gp), both);
         if (c.pins.VCC.gnd) wire(c.compId + ':GND', pal.gnd, other, supply('gnd', ob));
         else wire(c.compId + ':VCC', pal.v, other, supply('3v3', ob));
-        chk(c, 'タクトSW: 溝またぎ端子分離（非短絡）', not(same('e' + col, 'f' + col)));
+        chk(c, 'タクトSW: 左右の列は押すまで離れている（非短絡）', not(same('e' + col, 'e' + (col + 2))));
         chk(c, 'タクトSW: GP→押下側端子', toGp(c.pins.SIG.gp, sr + col));
-        if (c.pins.VCC.gnd) chk(c, 'タクトSW: 対端子→GND', isGnd(or + col));
-        else chk(c, 'タクトSW: 対端子→3V3', is3(or + col));
+        if (c.pins.VCC.gnd) chk(c, 'タクトSW: 対端子→GND', isGnd(or + (col + 2)));
+        else chk(c, 'タクトSW: 対端子→3V3', is3(or + (col + 2)));
       },
 
       RES: function (c) {               // プルアップ／プルダウン。左端が信号、右端が電源
         var g = c.pins.A.gp != null ? c.pins.A : c.pins.B, o = g === c.pins.A ? c.pins.B : c.pins.A;
         var col = pl.col[c.compId], T = pico.pin(g.gp) && pico.pin(g.gp).band === 'T', band = T ? 'T' : 'B', row = T ? 'd' : 'g';
-        var a = placePart2('wokwi-resistor', c.compId, [['1', row + col], ['2', row + (col + 4)]], P);
+        var a = placePart2('wokwi-resistor-10k', c.compId, [['1', row + col], ['2', row + (col + 4)]], P);
         if (!a.ok) return ghost(c);
         put(a); body(a.bbox, 1); use(row + col, row + (col + 4));
         wire(c.compId + ':GP', sig(g.gp), gpHoles(g.gp).concat(extra[parseInt(g.gp)] || []), column(col, band));
