@@ -8035,8 +8035,27 @@ document.addEventListener('DOMContentLoaded', function() {
         svgEl.style.transformOrigin = 'top left';
       }
     }
+    // 図の全体が枠に入る倍率（等倍より大きくはしない）。ブレッドボード型は横に長いので、
+    // 開いたときと［全体］ではこの倍率にして、枠の中央へ置く
+    function fitScale() {
+      const svgEl = wrap.querySelector('svg');
+      if (!svgEl || !wrap.clientWidth) return 1;
+      const w = parseFloat(svgEl.getAttribute('width')), h = parseFloat(svgEl.getAttribute('height'));
+      if (!w || !h) return 1;
+      return Math.min(1, (wrap.clientWidth - 16) / w, (wrap.clientHeight - 16) / h);
+    }
+    function minScale() { return Math.min(0.3, fitScale()); }
     function applyZoom(scale) {
-      currentScale = Math.max(0.3, Math.min(3, scale));
+      currentScale = Math.max(minScale(), Math.min(3, scale));
+      applyView();
+    }
+    function fitView() {
+      const svgEl = wrap.querySelector('svg');
+      panX = 0; panY = 0;
+      applyZoom(fitScale());
+      if (!svgEl) return;
+      panX = Math.max(0, (wrap.clientWidth - 16 - parseFloat(svgEl.getAttribute('width')) * currentScale) / 2);
+      panY = Math.max(0, (wrap.clientHeight - 16 - parseFloat(svgEl.getAttribute('height')) * currentScale) / 2);
       applyView();
     }
 
@@ -8237,11 +8256,28 @@ document.addEventListener('DOMContentLoaded', function() {
       wrap.style.cursor = 'grab';
     });
 
+    // 指1本でも同じように動かせる（スマホで拡大したあと、端まで見られるように）
+    wrap.addEventListener('touchstart', e => {
+      if (e.touches.length !== 1 || e.target.closest('.cv-comp') || e.target.closest('.cv-wire')) return;
+      panState = {
+        startX: e.touches[0].clientX, startY: e.touches[0].clientY,
+        basePanX: panX, basePanY: panY,
+      };
+    }, { passive: true });
+    wrap.addEventListener('touchmove', e => {
+      if (!panState || !e.touches[0]) return;
+      e.preventDefault();
+      panX = panState.basePanX + (e.touches[0].clientX - panState.startX);
+      panY = panState.basePanY + (e.touches[0].clientY - panState.startY);
+      applyView();
+    }, { passive: false });
+    ['touchend', 'touchcancel'].forEach(t => wrap.addEventListener(t, () => { panState = null; }));
+
     // ── ホイールでカーソル位置中心にズーム ──
     wrap.addEventListener('wheel', e => {
       e.preventDefault();
       const factor = e.deltaY < 0 ? 1.1 : 1 / 1.1;
-      const newScale = Math.max(0.3, Math.min(3, currentScale * factor));
+      const newScale = Math.max(minScale(), Math.min(3, currentScale * factor));
       if (newScale === currentScale) return;
       const rect = wrap.getBoundingClientRect();
       // カーソルの wrap 左上基準座標
@@ -8265,10 +8301,8 @@ document.addEventListener('DOMContentLoaded', function() {
       }
       try {
         renderInto(wrap);
-        currentScale = 1;
-        panX = 0; panY = 0;
-        applyZoom(1);
-        modal.style.display = 'flex';
+        modal.style.display = 'flex'; // 枠の大きさを測るので、先に出してから合わせる
+        fitView();
       } catch(err) {
         console.error('[circuit]', err);
         wrap.innerHTML = `<p style="color:#f44336;padding:16px;font-family:sans-serif;">
@@ -8328,7 +8362,7 @@ document.addEventListener('DOMContentLoaded', function() {
 
     btnZoomIn.addEventListener('click',  () => applyZoom(currentScale * 1.25));
     btnZoomOut.addEventListener('click', () => applyZoom(currentScale * 0.8));
-    btnZoomFit.addEventListener('click', () => { panX = 0; panY = 0; applyZoom(1); });
+    btnZoomFit.addEventListener('click', fitView);
 
     // 保存は画面のテーマに関わらず用紙版で書き出す。記事に貼ったり印刷したり
     // する用途なので、黒い地の図が出てくると使いにくいため。
@@ -8347,7 +8381,7 @@ document.addEventListener('DOMContentLoaded', function() {
 
     // テーマ切替から呼ばれる。拡大表示が開いているときだけ描き直す。
     window.__pycoCircuitRerender = function() {
-      if (modal.style.display !== 'none') renderInto(wrap);
+      if (modal.style.display !== 'none') { renderInto(wrap); applyView(); }
     };
 
     if (btnDlSvg) btnDlSvg.addEventListener('click', function() {

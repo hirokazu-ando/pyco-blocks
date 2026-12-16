@@ -2040,12 +2040,13 @@
   <script src="js/firmware_art.js?v=20261102j"></script>
   <script src="js/firmware.js?v=20261126d"></script>
   <script src="js/blocks/gpio.js?v=20260511c"></script>
-  <script src="js/circuit_viewer.js?v=20260514ab"></script>
-  <!-- 実体配線図レンダラ。読込順=legacy→bb→direct、後勝ちで direct が既定。
-       切替: 既定=直結スタイル / ?cv=bb=ブレッドボード型 / ?cv=legacy=旧版 -->
-  <script src="js/circuit_parts_data.js?v=20260713b"></script>
-  <script src="js/circuit_viewer_bb.js?v=20260713b"></script>
-  <script src="js/circuit_viewer_direct.js?v=20261125a"></script>
+  <script src="js/circuit_viewer.js?v=20261216d"></script>
+  <!-- 実体配線図レンダラ。読込順=legacy→bb→direct、既定はブレッドボード型（bb）。
+       切替: 既定=ブレッドボード型 / ?cv=direct=直結スタイル / ?cv=legacy=旧版 -->
+  <script src="js/circuit_parts_data.js?v=20261215a"></script>
+  <script src="js/circuit_router.js?v=20261216d"></script>
+  <script src="js/circuit_viewer_bb.js?v=20261216d"></script>
+  <script src="js/circuit_viewer_direct.js?v=20261216d"></script>
   <script src="js/blocks/control.js?v=20261102g"></script>
   <script src="js/blocks/polyviabot.js?v=20260708d"></script>
   <script src="js/blocks/microbit.js?v=20261102j"></script>
@@ -2072,7 +2073,7 @@
   <script src="js/microbit_sim.js?v=20261126d"></script>
   <script src="js/pvb_sim.js?v=20261126d"></script>
   <script src="js/serial_plot.js?v=20261102q"></script>
-  <script src="js/app.js?v=20261126d"></script>
+  <script src="js/app.js?v=20261216d"></script>
   <script src="js/autosave.js?v=20261102j"></script>
   <script src="js/toolbar_menu.js?v=20261125c"></script>
   <script src="js/furigana.js?v=20261126d"></script>
@@ -2120,14 +2121,14 @@
         <button id="circuit-close" class="pyco-dlg-btn" style="margin-left:12px;">閉じる</button>
       </div>
       <div id="circuit-svg-wrap" style="overflow:hidden; flex:1; min-height:0; border-radius:6px; padding:8px; cursor:grab;"></div>
-      <div style="display:flex; gap:8px; flex-shrink:0;">
+      <div style="display:flex; flex-wrap:wrap; gap:8px; flex-shrink:0;">
         <button id="circuit-dl-svg" class="pb-btn pb-btn-primary">SVG保存</button>
         <button id="circuit-dl-png" class="pb-btn pb-btn-primary">PNG保存</button>
         <button id="circuit-zoom-in" class="pb-btn pb-btn-ghost" title="拡大" aria-label="拡大">＋</button>
         <button id="circuit-zoom-out" class="pb-btn pb-btn-ghost" title="縮小" aria-label="縮小">－</button>
         <button id="circuit-zoom-fit" class="pb-btn pb-btn-ghost" title="全体が入る大きさにする">全体</button>
         <button id="circuit-reset-pos" class="pb-btn pb-btn-ghost" title="部品・配線の手動調整を全て自動配置に戻す（元に戻せません）">自動配置に戻す（手動の調整は消えます）</button>
-        <span style="color:var(--text-dim); font-size:.78em; align-self:center; margin-left:8px;">部品ドラッグで位置・線ドラッグで縦線位置</span>
+        <span style="color:var(--text-dim); font-size:.78em; align-self:center; margin-left:8px;">部品はドラッグで動かせる（線は自動で引き直す）</span>
       </div>
     </div>
   </div>

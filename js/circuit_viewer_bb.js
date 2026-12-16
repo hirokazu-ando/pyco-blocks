@@ -1,19 +1,23 @@
-// ===== ブレッドボード型 実態配線図レンダラ (Phase 2) =====
+// ===== ブレッドボード型 実体配線図レンダラ（既定） =====
 //
 // window.generateCircuitSVG(workspace, {overrides, wireOverrides})
 //   → { svg, compCount, wireCount }   （旧 circuit_viewer.js と同一契約）
 //
-// 既定でこの新レンダラを使う。?cv=legacy を付けると本ファイルは何もせず、
-// 先に読み込まれた circuit_viewer.js の旧レンダラがそのまま生きる。
+// 既定でこのレンダラを使う（2026-12-16 先生判断：ふだんはブレッドボード型）。切替:
+//   既定       = ブレッドボード型（本ファイル）
+//   ?cv=direct = 直結スタイル（circuit_viewer_direct.js・ブレッドボードなし）
+//   ?cv=legacy = 旧レンダラ（circuit_viewer.js。本ファイルは何もしない）
+// 読み込み順は app.html で legacy → bb → direct。direct は ?cv=direct のときだけ上書きする。
 //
 // 品質基準: 電子工作のきほん #05 実体配線図（bb_render.js + wokwi 部品）。
 //   - LED は点灯表現（value=1 のグロー）・脚を開いて別列に挿す
 //   - 抵抗は盤面に寝かせて両脚を穴へ
-//   - 配線は自然なたわみの弧・太め・穴に着地。赤=＋/黒=−/信号色
-//   - モジュール（LCD/サーボ/モーター/電源等）はボード外に置き弧で接続
+//   - 配線は水平・垂直にそろえ、部品と文字をよけて穴の中心に着地。赤=3V3/赤紫=VBUS(5V)/橙=外部電源/黒=−/信号はネットごとに1色
+//     （経路は js/circuit_router.js が探す。先に読み込んでおくこと）
+//   - モジュール（LCD/サーボ/モーター/電源等）はボード外の、信号ピンに近い側に置く
 //
 // 部品アート: js/circuit_parts_data.js（tools/extract_wokwi_parts.py 生成）。
-//   Pico は自作SVG（外部アート非依存・実機準拠・ピン名照合済み）。
+//   Pico は Fritzing の Pico W 部品画像（CC BY-SA 3.0・図に帰属表示・ピン名照合済み）。
 //
 (function () {
   'use strict';
@@ -39,30 +43,22 @@
   var TRENCH = 3 * PITCH;               // 中央溝 = 0.3inch（実機・DIP整合）
 
   function rowYs() {
-    var ys = {}, y = 16;
+    // すべて配線の格子（PITCH/2）に乗せる。電源レールと穴の列は2マスあける
+    var ys = {}, y = PITCH;
     ys['t-'] = y; y += PITCH;
-    ys['t+'] = y; y += Math.round(PITCH * 1.8);
+    ys['t+'] = y; y += 2 * PITCH;
     'abcde'.split('').forEach(function (r) { ys[r] = y; y += PITCH; });
     y += TRENCH - PITCH;                 // e→f の合計が TRENCH になるように
     'fghij'.split('').forEach(function (r) { ys[r] = y; y += PITCH; });
-    y += Math.round(PITCH * 0.8);
+    y += PITCH;
     ys['b+'] = y; y += PITCH;
-    ys['b-'] = y; y += 16;
+    ys['b-'] = y; y += PITCH;
     return { ys: ys, h: y };
   }
 
-  function railXFn(cols) {
-    var boardW = 2 * 18 + (cols - 1) * PITCH + 8;
-    var railM = 10, availW = boardW - 2 * railM;
-    var gap = 2 * PITCH;
-    if (20 * PITCH + 4 * gap > availW)
-      gap = Math.max(PITCH * 0.5, (availW - 20 * PITCH) / 4);
-    var span = 20 * PITCH + 4 * gap;
-    return function (k) {
-      return BX + (boardW - span) / 2 +
-        Math.floor((k - 1) / 5) * (4 * PITCH + gap) + ((k - 1) % 5) * PITCH;
-    };
-  }
+  // 電源レールは、5穴ごとに1つ分のすき間をあけて、盤の左端の列から右端の列まで続く。
+  // 端がきりよく終わるよう、盤の列数は 6の倍数−1 にそろえる
+  function railCols(cols) { return Math.ceil((cols + 1) / 6) * 6 - 1; }
 
   function hole(x, y) {
     return '<rect x="' + (x - HOLE / 2) + '" y="' + (y - HOLE / 2) + '" width="' + HOLE +
@@ -72,11 +68,12 @@
   function makeBoard(cols) {
     var lay = rowYs();
     var ys = lay.ys;
-    var boardW = 2 * 18 + (cols - 1) * PITCH + 8;
+    var boardW = 48 + (cols - 1) * PITCH;
     var boardH = lay.h;
     var POINTS = {};
     var svg = [];
-    var rx = railXFn(cols);
+    var rails = [], colX = function (c) { return BX + 24 + (c - 1) * PITCH; };
+    for (var rc = 1; rc <= cols; rc++) if (rc % 6) rails.push(rc);
 
     svg.push('<rect x="' + BX + '" y="' + BY + '" width="' + boardW +
       '" height="' + boardH + '" rx="8" fill="#f6f4ee" stroke="#cbc6bb" stroke-width="1.5"/>');
@@ -89,38 +86,28 @@
      ['b+', '#d24a4a', '+'], ['b-', '#3a86e0', '−']].forEach(function (row) {
       var rk = row[0], color = row[1], sign = row[2];
       var y = BY + ys[rk];
-      var x1 = rx(1) - 8, x2 = rx(25) + 8;
+      var x1 = colX(1) - 8, x2 = colX(cols) + 8;
       var outer = (rk === 't-' || rk === 'b+') ? -7 : 7;
       svg.push('<line x1="' + x1 + '" y1="' + (y + outer) + '" x2="' + x2 +
         '" y2="' + (y + outer) + '" stroke="' + color + '" stroke-width="2"/>');
-      svg.push('<text x="' + (x1 - 12) + '" y="' + (y + 5) + '" fill="' + color +
+      svg.push('<text x="' + (x1 - 8) + '" y="' + (y + 5) + '" fill="' + color +
         '" font-size="14" font-weight="bold" text-anchor="middle">' + sign + '</text>');
-      for (var k = 1; k <= 25; k++) {
-        var hx = rx(k);
+      rails.forEach(function (k) {
+        var hx = colX(k);
         svg.push(hole(hx, y));
         POINTS[rk + '.' + k] = { x: hx, y: y };
-      }
+      });
     });
 
     'abcdefghij'.split('').forEach(function (r) {
       var y = BY + ys[r];
       for (var c = 1; c <= cols; c++) {
-        var hx = BX + 18 + 4 + (c - 1) * PITCH;
+        var hx = colX(c);
         svg.push(hole(hx, y));
         POINTS[r + c] = { x: hx, y: y };
       }
     });
-    for (var c2 = 5; c2 <= cols; c2 += 5) {
-      var hx2 = BX + 18 + 4 + (c2 - 1) * PITCH;
-      svg.push('<text x="' + hx2 + '" y="' + (BY + ys['a'] - 8) +
-        '" fill="#9a9484" font-size="10" text-anchor="middle">' + c2 + '</text>');
-    }
-    ['a', 'j'].forEach(function (r) {
-      svg.push('<text x="' + (BX + 7) + '" y="' + (BY + ys[r] + 4) +
-        '" fill="#9a9484" font-size="10">' + r + '</text>');
-    });
-
-    return { POINTS: POINTS, svg: svg.join('\n'), w: boardW, h: boardH, ys: ys, railX: rx, cols: cols };
+    return { POINTS: POINTS, svg: svg.join('\n'), w: boardW, h: boardH, ys: ys, railCols: rails, cols: cols };
   }
 
   // ============================================================
@@ -181,8 +168,8 @@
     // 変換: (x,y)→(ox + sx*y, oy + sy*(W - x))  … 反時計回り90°＋非等方スケール
     var prefix = 'pico' + (_uid++) + '_';
     var tf = 'translate(' + r2(ox) + ',' + r2(oy) + ') matrix(0,' + r4(-sy) + ',' + r4(sx) + ',0,0,' + r4(sy * W) + ')';
-    var svg = '<g class="cv-comp" data-comp-id="__pico__" transform="' + tf + '">' +
-      nsIds(art.inner, prefix) + '</g>';
+    var svg = '<g class="cv-comp" data-comp-id="__pico__"><g transform="' + tf + '">' +
+      nsIds(art.inner, prefix) + '</g></g>';
 
     // ピン→穴の対応表を構築＆検証
     var pinHole = {};      // 正名: GPn / 3V3 / VBUS / ...（GNDは配列）
@@ -210,7 +197,8 @@
       svg: svg, col0: col0, colN: col0 + 19,
       pinHole: pinHole, gndTop: gndTop, gndBot: gndBot,
       table: table, pinTableOk: topOk && botOk,
-      cx: ox + sx * art.h / 2
+      cx: ox + sx * art.h / 2,
+      box: { x0: ox, y0: oy, x1: ox + sx * art.h, y1: oy + sy * W }
     };
   }
 
@@ -270,7 +258,9 @@
         } else if (['pico_dcmotor_run', 'pico_dcmotor_run_val', 'pico_dcmotor_stop'].indexOf(t) >= 0) {
           var en = gf('EN');
           add('l293d_' + gf('IN1') + '_' + gf('IN2'), 'L293D',
-            { VSS: { vext: true }, EN: en ? { gp: en } : null, IN1: { gp: gf('IN1') }, IN2: { gp: gf('IN2') }, GND: { gnd: true }, VS: { vext: true } });
+            { VSS: { vbus: true }, EN: en ? { gp: en } : null, IN1: { gp: gf('IN1') }, IN2: { gp: gf('IN2') }, GND: { gnd: true }, VS: { vext: true } });
+          // 「止める」ブロックには EN 欄がない。先に出てきても、あとの「回す」ブロックの EN を使う
+          comps.forEach(function (c) { if (en && c.compId === 'l293d_' + gf('IN1') + '_' + gf('IN2') && !c.pins.EN) c.pins.EN = { gp: en }; });
         } else if (['pico_stepper_step', 'pico_stepper_angle'].indexOf(t) >= 0) {
           add('step_' + [gf('IN1'), gf('IN2'), gf('IN3'), gf('IN4')].join('_'), 'STEPPER',
             { VCC: { vext: true }, IN1: { gp: gf('IN1') }, IN2: { gp: gf('IN2') }, IN3: { gp: gf('IN3') }, IN4: { gp: gf('IN4') }, GND: { gnd: true } });
@@ -323,9 +313,9 @@
   // 2点アライメント（回転＋均一スケール）
   function placePart2(tag, id, align, POINTS) {
     var data = PARTS[tag];
-    if (!data) return { svg: '', ok: false };
+    if (!data) return { ok: false };
     var pin = data.pins[align[0][0]], hole0 = POINTS[align[0][1]];
-    if (!pin || !hole0) return { svg: '', ok: false };
+    if (!pin || !hole0) return { ok: false };
     var s = 1, ang = 0;
     if (align.length > 1) {
       var pin2 = data.pins[align[1][0]], h2 = POINTS[align[1][1]];
@@ -348,8 +338,7 @@
       r4(ang * 180 / Math.PI) + ') scale(' + r4(s) + ') translate(' +
       r2(-pin.x) + ',' + r2(-pin.y) + ')';
     return {
-      svg: '<g class="cv-comp" data-comp-id="' + id + '" transform="' + tf + '">' +
-        nsIds(data.inner, prefix) + '</g>',
+      draw: function () { return '<g class="cv-comp" data-comp-id="' + id + '"><g transform="' + tf + '">' + nsIds(data.inner, prefix) + '</g></g>'; },
       ok: true, scale: s,
       bbox: bboxOf(data, hole0, pin, s, ang)
     };
@@ -357,15 +346,14 @@
   // 1点配置（左上基準・任意スケール）
   function placePartAt(tag, id, tx, ty, s, POINTS) {
     var data = PARTS[tag];
-    if (!data) return { svg: '', ok: false };
+    if (!data) return { ok: false };
     Object.keys(data.pins).forEach(function (nm) {
       var q = data.pins[nm];
       POINTS[id + '.' + nm] = { x: tx + s * q.x, y: ty + s * q.y };
     });
     var prefix = 'p' + (_uid++) + '_';
     return {
-      svg: '<g class="cv-comp" data-comp-id="' + id + '" transform="translate(' + r2(tx) + ',' + r2(ty) + ') scale(' + r4(s) + ')">' +
-        nsIds(data.inner, prefix) + '</g>',
+      draw: function () { return '<g class="cv-comp" data-comp-id="' + id + '"><g transform="translate(' + r2(tx) + ',' + r2(ty) + ') scale(' + r4(s) + ')">' + nsIds(data.inner, prefix) + '</g></g>'; },
       ok: true,
       bbox: { x0: tx, y0: ty, x1: tx + s * data.w, y1: ty + s * data.h }
     };
@@ -380,63 +368,48 @@
   // ============================================================
   //  自作SVG（ボード外モジュール: bb_render.js から移植）
   // ============================================================
-  function drawBattery(x, y, id, label, POINTS) {
-    var w = 96, h = 130, svg = [];
-    svg.push('<rect x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" rx="8" fill="#2e3440" stroke="#1c2128" stroke-width="2"/>');
-    for (var i = 0; i < 2; i++) {
-      var cx = x + 24 + i * 30;
-      svg.push('<rect x="' + (cx - 9) + '" y="' + (y + 26) + '" width="18" height="74" rx="4" fill="#cfa54a" stroke="#8d6f2f"/>');
-      var nubY = i === 0 ? y + 20 : y + 100;
-      svg.push('<rect x="' + (cx - 4) + '" y="' + nubY + '" width="8" height="6" fill="#b9bec7"/>');
-    }
-    svg.push('<text x="' + (x + w - 24) + '" y="' + (y + 17) + '" fill="#ff8d8d" font-size="11" font-weight="bold">+</text>');
-    svg.push('<text x="' + (x + w - 24) + '" y="' + (y + h - 7) + '" fill="#9fc3ff" font-size="12" font-weight="bold">−</text>');
-    if (label) svg.push('<text x="' + (x + w / 2) + '" y="' + (y + h + 16) + '" fill="#28303f" font-size="13" font-weight="bold" text-anchor="middle">' + label + '</text>');
-    POINTS[id + '.+'] = { x: x + w - 10, y: y + 12 };
-    POINTS[id + '.-'] = { x: x + w - 10, y: y + h - 12 };
-    return { svg: '<g class="cv-comp" data-comp-id="' + id + '">' + svg.join('') + '</g>', bbox: { x0: x, y0: y, x1: x + w + 10, y1: y + h + 22 } };
+  // 安定化電源。絵は直結型と同じ。部品名は上に書く（線が端子から下へ出るため）
+  function drawPsu(x, y, id, POINTS, ink, S) {   // (x,y)=箱の左上
+    POINTS[id + '.+'] = { x: x + S.a, y: y + S.y };
+    POINTS[id + '.-'] = { x: x + S.b, y: y + S.y };
+    var c = x + S.w / 2;
+    return { svg: '<g class="cv-comp" data-comp-id="' + id + '"><g transform="translate(' + x + ',' + y + ')">' + S.svg + '</g><text x="' + c + '" y="' + (y - 7) + '" fill="' + ink + '" font-size="13" font-weight="bold" text-anchor="middle">' + S.name + '</text></g>',
+      bbox: { x0: x, y0: y, x1: x + S.w, y1: y + S.h }, label: { x0: c - 80, y0: y - 21, x1: c + 80, y1: y - 2 } };
   }
 
-  function drawMotor(x, y, id, label, POINTS) {
-    var w = 110, h = 62, svg = [];
-    svg.push('<line x1="' + (x - 24) + '" y1="' + (y + h / 2) + '" x2="' + x + '" y2="' + (y + h / 2) + '" stroke="#8b9098" stroke-width="5" stroke-linecap="round"/>');
-    svg.push('<rect x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" rx="10" fill="#c8ccd3" stroke="#8b9098" stroke-width="2"/>');
-    svg.push('<rect x="' + (x + w - 4) + '" y="' + (y + 6) + '" width="14" height="' + (h - 12) + '" rx="4" fill="#f3f0ea" stroke="#b6b0a4" stroke-width="2"/>');
-    for (var i = 0; i < 3; i++)
-      svg.push('<line x1="' + (x + 22 + i * 26) + '" y1="' + (y + 12) + '" x2="' + (x + 22 + i * 26) + '" y2="' + (y + h - 12) + '" stroke="#aeb3bb" stroke-width="3"/>');
-    var tex = x + w + 10, tya = y + h / 2 - 14, tyb = y + h / 2 + 14;
-    [tya, tyb].forEach(function (ty) {
-      svg.push('<rect x="' + tex + '" y="' + (ty - 4) + '" width="14" height="8" fill="#c9963f" stroke="#8d6f2f" stroke-width="1"/>');
-    });
-    POINTS[id + '.a'] = { x: tex + 12, y: tya };
-    POINTS[id + '.b'] = { x: tex + 12, y: tyb };
-    if (label) svg.push('<text x="' + (x + w / 2) + '" y="' + (y + h + 18) + '" fill="#28303f" font-size="13" font-weight="bold" text-anchor="middle">' + label + '</text>');
-    return { svg: '<g class="cv-comp" data-comp-id="' + id + '">' + svg.join('') + '</g>', bbox: { x0: x - 24, y0: y, x1: tex + 22, y1: y + h + 20 } };
+  // DCモーター。絵は直結型と同じ。後ろのふたを上に向け、ICから下りてくる線が端子にまっすぐ入るようにする
+  function drawMotor(x, y, id, label, POINTS, ink, M) {   // (x,y)=本体（ふた）の左上
+    POINTS[id + '.a'] = { x: x + M.a, y: y + M.y };
+    POINTS[id + '.b'] = { x: x + M.b, y: y + M.y };
+    var cx = x + M.w / 2, y1 = y + M.h + M.shaft;
+    return { svg: '<g class="cv-comp" data-comp-id="' + id + '"><g transform="translate(' + r2(x) + ',' + r2(y) + ')">' + M.svg +
+        '<text x="' + M.w / 2 + '" y="' + (M.h + M.shaft + 17) + '" fill="' + ink + '" font-size="13" font-weight="bold" text-anchor="middle">' + label + '</text></g></g>',
+      bbox: { x0: x, y0: y - 8, x1: x + M.w, y1: y1 }, label: { x0: cx - 46, y0: y1 + 2, x1: cx + 46, y1: y1 + 22 } };
   }
 
-  // ULN2003 ドライバ基板（28BYJ-48用・自作）
-  function drawUln(x, y, id, POINTS) {
-    var w = 150, h = 88, svg = [];
+  // ULN2003 ドライバ基板（28BYJ-48用・自作）。端子の間隔は配線の格子2マス
+  function drawUln(x, y, id, POINTS, flip) {      // flip=入力を下から IN1…とし、ピンの並びと交差しないようにする
+    var w = 184, h = 128, svg = [];
     svg.push('<rect x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" rx="6" fill="#1f5fbf" stroke="#143f80" stroke-width="2"/>');
-    svg.push('<text x="' + (x + w / 2) + '" y="' + (y + 14) + '" fill="#fff" font-size="10" font-weight="bold" text-anchor="middle">ULN2003 ドライバ</text>');
-    svg.push('<rect x="' + (x + 52) + '" y="' + (y + 32) + '" width="52" height="18" rx="2" fill="#17171c" stroke="#000"/>');
-    var names = ['IN1', 'IN2', 'IN3', 'IN4', '+', '−'];
+    svg.push('<text x="' + (x + w / 2) + '" y="' + (y + 22) + '" fill="#fff" font-size="12" font-weight="bold" text-anchor="middle">ULN2003 ドライバ</text>');
+    svg.push('<rect x="' + (x + 62) + '" y="' + (y + 50) + '" width="60" height="24" rx="2" fill="#17171c" stroke="#000"/>');
+    var names = (flip ? ['IN4', 'IN3', 'IN2', 'IN1'] : ['IN1', 'IN2', 'IN3', 'IN4']).concat(['+', '−']);
     for (var i = 0; i < 6; i++) {
-      var py = y + 16 + i * 12;
-      svg.push('<rect x="' + (x - 5) + '" y="' + (py - 3.5) + '" width="10" height="7" rx="1.5" fill="#e6c14e" stroke="#a6841f"/>');
-      svg.push('<text x="' + (x + 9) + '" y="' + (py + 3) + '" fill="#dce7ff" font-size="8" font-weight="bold">' + names[i] + '</text>');
+      var py = y + 24 + i * 16;
+      svg.push('<rect x="' + (x - 6) + '" y="' + (py - 4) + '" width="12" height="8" rx="1.5" fill="#e6c14e" stroke="#a6841f"/>');
+      svg.push('<text x="' + (x + 11) + '" y="' + (py + 3.8) + '" fill="#dce7ff" font-size="10.5" font-weight="bold">' + names[i] + '</text>');
       var key = names[i] === '+' ? 'VCC' : (names[i] === '−' ? 'GND' : names[i]);
-      POINTS[id + '.' + key] = { x: x - 4, y: py };
+      POINTS[id + '.' + key] = { x: x, y: py };
     }
-    svg.push('<rect x="' + (x + w - 14) + '" y="' + (y + 24) + '" width="14" height="48" rx="2" fill="#f3f0ea" stroke="#b6b0a4"/>');
-    var motNames = ['A-', 'A+', 'B+', 'B-'];
+    svg.push('<rect x="' + (x + w - 14) + '" y="' + (y + 42) + '" width="14" height="44" rx="2" fill="#f3f0ea" stroke="#b6b0a4"/>');
+    var motNames = flip ? ['B-', 'B+', 'A+', 'A-'] : ['A-', 'A+', 'B+', 'B-'];   // 出力は入力と同じ並び。逆にすると回る向きが変わる
     for (var j = 0; j < 4; j++) {
-      var my = y + 32 + j * 11;
-      svg.push('<circle cx="' + (x + w - 7) + '" cy="' + my + '" r="2.6" fill="#7a5e16"/>');
-      POINTS[id + '.M' + motNames[j]] = { x: x + w - 7, y: my };
+      var my = y + 48 + j * 8 + (Math.round(y / 8) * 8 - y);
+      svg.push('<rect x="' + (x + w - 4) + '" y="' + (my - 2.5) + '" width="8" height="5" rx="1" fill="#d9b24a" stroke="#a6841f" stroke-width="0.8"/>');
+      POINTS[id + '.M' + motNames[j]] = { x: x + w, y: my };
     }
-    svg.push('<text x="' + (x + w / 2) + '" y="' + (y + h - 8) + '" fill="#dce7ff" font-size="9" text-anchor="middle">28BYJ-48 用</text>');
-    return { svg: '<g class="cv-comp" data-comp-id="' + id + '">' + svg.join('') + '</g>', bbox: { x0: x - 8, y0: y, x1: x + w + 4, y1: y + h + 4 } };
+    svg.push('<text x="' + (x + w / 2) + '" y="' + (y + h - 12) + '" fill="#dce7ff" font-size="11" text-anchor="middle">28BYJ-48 用</text>');
+    return { svg: '<g class="cv-comp" data-comp-id="' + id + '">' + svg.join('') + '</g>', bbox: { x0: x - 5, y0: y, x1: x + w, y1: y + h } };
   }
 
   // L293D DIP-16（溝またぎ・自作）。colL..colL+7 の8列・上=行e/下=行f。
@@ -467,654 +440,607 @@
       VSS: 'e' + colL, EN2: 'e' + (colL + 7),
       GNDt1: 'e' + (colL + 3), GNDt2: 'e' + (colL + 4)
     };
-    return { svg: '<g class="cv-comp" data-comp-id="' + id + '">' + svg.join('') + '</g>', holes: holes };
+    return { svg: '<g class="cv-comp" data-comp-id="' + id + '">' + svg.join('') + '</g>', holes: holes, bbox: { x0: xL, y0: yT, x1: xR, y1: yB } };
   }
 
   // ============================================================
-  //  ワイヤーマネージャ（弧・自動回避）
-  //  - 端点クラスタ（束）を検出し sag を段階的に散らして重なりを避ける
-  //  - 膨らみはボード中心から遠ざかる側（上半分は上・下半分は下）
+  //  配置と配線
+  //  1. plan      部品を「上半分・下半分・溝またぎ」の帯に分け、信号ピンが近い順に列を割り当てる
+  //  2. place     部品の絵・差し込む穴・線の通れない場所を決める（絵の文字列はまだ作らない）
+  //  3. connect   線ごとに「使ってよい穴」の候補を並べる（同じ列の空き穴・レールの空き穴）
+  //  4. route     PYCO_ROUTER が、部品と文字をよけながら近い穴どうしを結ぶ
+  //  並べ方の候補を何通りか下見して、配線コストが最も低いものを仕上げる。
   // ============================================================
-  var COLPAL = {
-    v: '#d24a4a', vext: '#e07b2f', gnd: '#33363c',
-    sig: ['#2f7de0', '#e0a52f', '#8e44ad', '#159a72', '#c0392b', '#0e7490', '#a3559d']
+  var PAL_LIGHT = {
+    paper: '#fbfaf7', lbl: '#28303f', hint: '#b7b1a3', credit: '#8a8578', ok: '#2e7d32', ng: '#c0392b',
+    v: '#d24a4a', vext: '#e07b2f', vbus: '#a3195b', gnd: '#33363c'
   };
+  var PAL_DARK = {        // 用紙だけ暗くする。盤と部品は実物の色のまま
+    paper: '#0d1117', lbl: '#e6edf3', hint: '#6e7681', credit: '#8b949e', ok: '#5fd67a', ng: '#ff7b72',
+    v: '#d24a4a', vext: '#e07b2f', vbus: '#c2307a', gnd: '#7d848d'
+  };
+  var SIG = ['#2f7de0', '#159a72', '#8e44ad', '#c9a400', '#0e9bb0', '#d6409f', '#8a5a2b', '#5c6bc0', '#6b8e23', '#a3559d'];
+  var G = PITCH / 2;                    // 配線の格子。穴の列と、穴と穴の間の両方を通れる
+  var MOD = G / 9.5;                    // 盤外モジュール：端子の間隔 9.5 → 格子1マス
+  var TYPE_ORDER = ['EXTPWR', 'BTN', 'RES', 'LED', 'BUZZ', 'POT', 'HCSR04', 'DHT22', 'SEG7', 'L293D', 'STEPPER', 'LCD', 'SERVO', 'CDS'];
+  function snap(v) { return Math.round(v / G) * G; }
+  function ceilG(v) { return Math.ceil(v / G) * G; }
 
-  function WireMgr(POINTS, boardCenter) {
-    var list = [];
-    return {
-      add: function (fromRef, toRef, color, id, opt) {
-        var a = POINTS[fromRef], b = POINTS[toRef];
-        if (!a || !b) return false;
-        list.push({ a: a, b: b, color: color, id: id,
-          sagBase: (opt && opt.sag != null) ? opt.sag : null });
-        return true;
-      },
-      count: function () { return list.length; },
-      render: function () {
-        var clusterIdx = {};
-        function ckey(p) { return Math.round(p.x / 20) + ':' + Math.round(p.y / 20); }
-        list.forEach(function (w) {
-          [ckey(w.a), ckey(w.b)].forEach(function (k) {
-            if (!(k in clusterIdx)) clusterIdx[k] = [];
-            clusterIdx[k].push(w);
-          });
-        });
-        list.forEach(function (w) { w.avoid = 0; });
-        Object.keys(clusterIdx).forEach(function (k) {
-          var ws = clusterIdx[k];
-          if (ws.length < 2) return;
-          ws.sort(function (p, q) {
-            return Math.hypot(p.b.x - p.a.x, p.b.y - p.a.y) - Math.hypot(q.b.x - q.a.x, q.b.y - q.a.y);
-          });
-          ws.forEach(function (w, i) { w.avoid = Math.max(w.avoid, i); });
-        });
-        return list.map(function (w) {
-          var a = w.a, b = w.b;
-          var dx = b.x - a.x, dy = b.y - a.y;
-          var dist = Math.hypot(dx, dy) || 1;
-          var sag = (w.sagBase != null ? w.sagBase : Math.min(26, 8 + dist * 0.10)) + w.avoid * 9;
-          var mx0 = (a.x + b.x) / 2, my0 = (a.y + b.y) / 2;
-          // 膨らみは配線と直交する法線方向・「ボード中心から遠ざかる」向き
-          // （縦配線が Pico/ボードを突っ切るのを防ぐ）
-          var nx = -dy / dist, ny = dx / dist;
-          var away = (mx0 - boardCenter.x) * nx + (my0 - boardCenter.y) * ny;
-          if (away < 0) { nx = -nx; ny = -ny; }
-          var mx = mx0 + nx * sag, my = my0 + ny * sag;
-          var d = 'M' + r2(a.x) + ',' + r2(a.y) + ' Q' + r2(mx) + ',' + r2(my) + ' ' + r2(b.x) + ',' + r2(b.y);
-          return '<g class="bb-wire" data-wire-id="' + w.id + '">' +
-            '<path d="' + d + '" fill="none" stroke="' + w.color + '" stroke-width="3.6" stroke-linecap="round"/>' +
-            '<circle cx="' + r2(a.x) + '" cy="' + r2(a.y) + '" r="3" fill="' + w.color + '"/>' +
-            '<circle cx="' + r2(b.x) + '" cy="' + r2(b.y) + '" r="3" fill="' + w.color + '"/></g>';
-        }).join('\n');
+  // ---- 1. 列の割り当て ----
+  // lane: T=上半分 B=下半分 F=両方。w=差し込みに使う列数。L/R=本体が左右へ張り出す列数
+  // 溝の反対側へ渡す線の数。その分だけ Pico との間をあける
+  function crossing(c, lane, sig) {
+    if (c.type === 'SEG7') return ['A', 'B', 'F', 'G'].filter(function (k) { return c.pins[k]; }).length;
+    return lane === 'F' ? 0 : sig.filter(function (p) { return p.band !== lane; }).length;
+  }
+  function unitsOf(comps, pinOf) {
+    var units = [], btnOf = {};
+    comps.forEach(function (c, i) {
+      var sig = [];
+      Object.keys(c.pins).forEach(function (k) { if (c.pins[k] && c.pins[k].gp != null) { var p = pinOf(c.pins[k].gp); if (p) sig.push(p); } });
+      var T = sig.filter(function (p) { return p.band === 'T'; }).length, band = T * 2 > sig.length ? 'T' : 'B';
+      var key = sig.length ? sig.reduce(function (a, p) { return a + p.col; }, 0) / sig.length : 0;
+      var S = {
+        LED: [band, 6, 0, 0], BTN: ['F', 3, 0, 0], RES: [band, 5, 0, 0], POT: ['T', 3, 3, 3], BUZZ: [band, 2, 3, 3],
+        HCSR04: ['T', 4, 7, 7], DHT22: ['T', 4, 1, 1], SEG7: ['F', 5, 1, 1], L293D: ['F', 8, 1, 0]
+      }[c.type];
+      if (c.type === 'RES' && btnOf[c.pins.A.gp != null ? c.pins.A.gp : c.pins.B.gp]) {     // 抵抗はボタンのすぐ右に置く
+        var u = btnOf[c.pins.A.gp != null ? c.pins.A.gp : c.pins.B.gp];
+        u.comps.push(c); u.off.push(u.w + 1); u.w += 6; return;
       }
-    };
+      if (!S) { if (PARTS && /^(LCD|SERVO|CDS|STEPPER|EXTPWR)$/.test(c.type)) return; S = ['F', 4, 0, 0]; }
+      var un = { comps: [c], off: [0], lane: S[0], w: S[1], L: S[2], R: S[3], key: key, band: band, n: i,
+        hard: c.type === 'POT' || c.type === 'SEG7', cross: crossing(c, S[0], sig) };
+      units.push(un);
+      if (c.type === 'BTN') btnOf[c.pins.SIG.gp] = un;
+    });
+    return units;
+  }
+  function plan(units, order, colN, overrides) {
+    var list = units.slice().sort(order), cross = 0, col = {}, spans = [];
+    units.forEach(function (u) { cross += u.cross; });
+    var start = colN + 3 + Math.min(5, cross), end = { T: start - 1, B: start - 1 }, ext = { T: -99, B: -99 };
+    list.forEach(function (u) {
+      var ls = u.lane === 'F' ? ['T', 'B'] : [u.lane], c = start + (u.hard ? u.L : 0);
+      ls.forEach(function (l) { c = Math.max(c, end[l] + 2, ext[l] + u.L + 2, end[l] + u.L + 1); });
+      if (!spans.length || ls.every(function (l) { return end[l] < start; })) c = start + (u.hard ? u.L : 0);
+      ls.forEach(function (l) { end[l] = c + u.w - 1; ext[l] = c + u.w - 1 + u.R; });
+      u.c = c; spans.push(u);
+    });
+    // ドラッグで動かした部品だけ、ねらった列に最も近い空きへ移す
+    list.forEach(function (u) {
+      var dx = 0; u.comps.forEach(function (c) { var o = overrides[c.compId]; if (o && o.dx) dx = dx || Math.round(o.dx / PITCH); });
+      if (!dx) return;
+      var want = Math.max(colN + 2, u.c + dx);
+      function free(c) {
+        return c >= colN + 2 && list.every(function (o) {
+          return o === u || (o.lane !== 'F' && u.lane !== 'F' && o.lane !== u.lane) ||
+            c > o.c + o.w + Math.max(o.R, u.L) || o.c > c + u.w + Math.max(u.R, o.L);
+        });
+      }
+      for (var d = 0; d < 400; d++) { if (free(want - d)) { u.c = want - d; return; } if (free(want + d)) { u.c = want + d; return; } }
+    });
+    var last = 0;
+    list.forEach(function (u) { last = Math.max(last, u.c + u.w - 1 + (u.lane === 'F' ? 0 : Math.min(u.R, 3))); u.comps.forEach(function (c, i) { col[c.compId] = u.c + u.off[i]; }); });
+    return { col: col, cols: railCols(Math.max(35, last + 1)) };
   }
 
-  // ============================================================
-  //  メイン回路構築
-  // ============================================================
-  function buildCircuit(board, pico, comps, overrides) {
-    var P = board.POINTS;
-    var partsSvg = [], preSvg = [];
-    var checks = [];
-    var net = NetGraph();
+  // ---- 2〜3. 部品を置き、線の候補を並べる ----
+  function layout(comps, pl, pico, overrides, opt, pal) {
+    var board = makeBoard(pl.cols), P = board.POINTS;
+    var pre = [], parts = [], checks = [], obs = [], wires = [], used = {}, boxes = [], labels = [];
     var bounds = { x0: BX, y0: BY, x1: BX + board.w, y1: BY + board.h };
-    function grow(bb) {
-      if (!bb) return;
-      bounds.x0 = Math.min(bounds.x0, bb.x0); bounds.y0 = Math.min(bounds.y0, bb.y0);
-      bounds.x1 = Math.max(bounds.x1, bb.x1); bounds.y1 = Math.max(bounds.y1, bb.y1);
-    }
-    var boardCenter = { x: BX + board.w / 2, y: BY + (board.ys['e'] + board.ys['f']) / 2 };
-    var wires = WireMgr(P, boardCenter);
-    // レール間ブリッジ用: ボード右端を回り込む sag（Q制御点で最大偏位=sag/2）
-    var bridgeSag = 2 * (BX + board.w - board.railX(25)) + 56;
-    var sigIdx = 0;
-    function nextSig() { return COLPAL.sig[sigIdx++ % COLPAL.sig.length]; }
+    function grow(b) { bounds.x0 = Math.min(bounds.x0, b.x0); bounds.y0 = Math.min(bounds.y0, b.y0); bounds.x1 = Math.max(bounds.x1, b.x1); bounds.y1 = Math.max(bounds.y1, b.y1); }
+    function body(b, pad, sol) { grow(b); boxes.push(b); var o = sol || b; obs.push({ x0: o.x0, y0: o.y0, x1: o.x1, y1: o.y1, pad: pad == null ? 4 : pad }); }
+    function put(a) { parts.push(a.draw); return a; }
+    function use() { for (var i = 0; i < arguments.length; i++) { var r = arguments[i]; used[r] = 1; if (P[r]) obs.push({ x0: P[r].x, y0: P[r].y, x1: P[r].x, y1: P[r].y, pad: 0, pin: 1 }); } }
+    function label(q) { grow(q); labels.push(q); }
+    ['t-', 't+', 'b+', 'b-'].forEach(function (r) { labels.push({ x0: BX + 3, x1: BX + 13, y0: BY + board.ys[r] - 5, y1: BY + board.ys[r] + 5 }); });
+    obs.push({ x0: pico.box.x0, y0: pico.box.y0, x1: pico.box.x1, y1: pico.box.y1, pad: 3 });
 
-    function addWire(fromRef, toRef, color, id, opt) {
-      if (wires.add(fromRef, toRef, color, id, opt))
-        net.union(netKeyOf(fromRef), netKeyOf(toRef));
+    // 使ってよい穴の集まり
+    function column(col, band) { return (band === 'T' ? 'abcde' : 'fghij').split('').map(function (r) { return { ref: r + col }; }); }
+    function gpHoles(gp) { var g = pico.pin(gp); return g ? column(g.col, g.band) : []; }
+    // 足の先（a行）の前を、ほかの線が横切らないようにする
+    function legs(col) { var q = P['a' + col]; obs.push({ x0: q.x, y0: q.y - 16, x1: P['a' + (col + 3)].x, y1: q.y + 9, pad: 0, pin: 1 }); }
+    function gnds(band) { var o = []; (band === 'T' ? pico.gndTop : pico.gndBot).forEach(function (c) { o = o.concat(column(c, band)); }); return o; }
+    var vbusCols = [];
+    function vbusHoles() {              // Pico の VBUS の列と、そこからもう 5V をもらっている列
+      var r = pico.pinHole.VBUS, o = r ? column(parseInt(r.slice(1)), 'T') : [];
+      vbusCols.forEach(function (l) { o = o.concat(column(l, 'T')); });
+      return o;
     }
+    function rail(name, cost) { return board.railCols.map(function (c) { return { ref: name + '.' + c, cost: cost || 0 }; }); }
+    var hasExt = comps.some(function (c) { return c.type === 'EXTPWR'; });
+    function supply(kind, band) {       // 部品に近い側のレールを優先し、遠い側も候補に残す
+      var s = band === 'T' ? ['t', 'b'] : ['b', 't'];
+      if (kind === 'gnd') return rail(s[0] + '-').concat(rail(s[1] + '-', 200));
+      if (kind === 'vext') return rail('b+');
+      return hasExt ? rail('t+') : rail('t+').concat(rail('b+', band === 'T' ? 400 : 150));
+    }
+    function pin(ref, dx, dy, stub) { return [{ ref: ref, dx: dx, dy: dy, stub: stub || G }]; }
+    function wire(id, color, from, to) { if (from.length && to.length) wires.push({ id: id, color: color, from: from, to: to }); }
+    var sigCol = {}, sigN = 0;
+    function sig(gp) { gp = parseInt(gp); if (!(gp in sigCol)) sigCol[gp] = SIG[sigN++ % SIG.length]; return sigCol[gp]; }
+    var extra = {};                     // GP → その信号がもう来ている列（そこから分けてよい）
+    function chk(c, rule, f) { checks.push({ comp: c.compId, rule: rule, f: f }); }
+    function gpRef(gp) { return pico.pinHole['GP' + parseInt(gp)]; }
+    function toGp(gp, ref) { return function (n) { return !!gpRef(gp) && n.same(gpRef(gp), ref); }; }
+    function isGnd(ref) { return function (n) { return n.gnd(ref); }; }
+    function is3(ref) { return function (n) { return n.v3(ref); }; }
+    function isExt(ref) { return function (n) { return n.ext(ref); }; }
+    function isBus(ref) { return function (n) { return n.vbus(ref); }; }
+    function and(a, b) { return function (n) { return a(n) && b(n); }; }
+    function not(a) { return function (n) { return !a(n); }; }
+    function same(a, b) { return function (n) { return n.same(a, b); }; }
 
-    // ---- タップ（列内の空き穴）----
-    var usedTaps = {};
-    function takeTap(col, band) {
-      var rows = band === 'T' ? ['b', 'a'] : ['i', 'j'];
-      for (var i = 0; i < rows.length; i++) {
-        var ref = rows[i] + col;
-        if (!usedTaps[ref] && P[ref]) { usedTaps[ref] = 1; return ref; }
-      }
-      return rows[0] + col;
+    // 盤の外に置くモジュール。下側は左から順に詰め、上側はほかの部品とぶつかれば上へずらす
+    var mods = comps.filter(function (c) { return /^(LCD|SERVO|STEPPER|L293D)$/.test(c.type); }).length;
+    var BOT = BY + board.h + 48 + 16 * Math.max(0, mods - 1), TOP = BY - 40, botX = BX;
+    function ovOf(c) { return overrides[c.compId] || {}; }
+    function modAt(c, gap, wantX, w, h, ax, ay, top) {  // gap=左に通す線の分のあき。(ax,ay)=先頭端子（格子に合わせる）
+      var ov = ovOf(c), x = top ? wantX : Math.max(wantX, botX + gap), y = top ? TOP - h : BOT;
+      if (!top) botX = x + w + 16;
+      x = snap(x + (ov.dx || 0) + ax) - ax; y = snap(y + (ov.dy || 0) + ay) - ay;
+      if (top) for (var k = 0; k < 80; k++) {
+        if (!boxes.some(function (b) { return x < b.x1 + 24 && x + w + 24 > b.x0 && y < b.y1 + 16 && y + h + 16 > b.y0; })) break;
+        y -= 2 * G;
+      } else for (var q = 0; q < 80 && boxes.some(function (b) { return x < b.x1 + 16 && x + w + 16 > b.x0 && y < b.y1 + 24 && y + h > b.y0; }); q++) y += 2 * G;
+      return { x: x, y: y };
     }
-    function gpInfo(gp) {
-      var ref = pico.pinHole['GP' + parseInt(gp)];
-      if (!ref) return null;
-      var row = ref[0], col = parseInt(ref.slice(1));
-      return { ref: ref, col: col, band: row === 'c' ? 'T' : 'B' };
-    }
-    function gpTap(gp) {
-      var gi = gpInfo(gp);
-      if (!gi) return null;
-      return { ref: takeTap(gi.col, gi.band), band: gi.band, col: gi.col };
-    }
+    function colX(c) { return BX + 24 + (c - 1) * PITCH; }
 
-    // ---- レール管理（GND=t-/b-・＋レール=3v3/vext を要求時割当）----
-    var railFed = {};
-    var V3KEY = pico.pinHole['3V3'] ? netKeyOf(pico.pinHole['3V3']) : null;
-    var VEXTKEY = 'pt:extpwr.+';
-    var GNDREF_B = 'j' + pico.gndBot[0];   // 検証用 GND 代表（下辺GND列の外周穴）
-    var GNDREF_T = 'a' + pico.gndTop[0];
-    net.union(netKeyOf(GNDREF_B), netKeyOf(GNDREF_T)); // Pico内部でGNDは共通
-
-    function feedGndRail(rail) {
-      if (railFed[rail]) return;
-      railFed[rail] = 'gnd';
-      if (rail === 'b-') {
-        addWire(takeTap(pico.gndBot[0], 'B'), 'b-.2', COLPAL.gnd, 'feed_b-', { sag: 10 });
-      } else {
-        addWire(takeTap(pico.gndTop[0], 'T'), 't-.2', COLPAL.gnd, 'feed_t-', { sag: 10 });
-      }
-    }
-    function feedPlusRail(rail, kind) {
-      railFed[rail] = kind;
-      if (kind === 'vext') {
-        // EXTPWR（実行順で先行）が b+ に給電済み。t+ が要求されたら右端でブリッジ。
-        if (rail === 't+' && railFed['b+'] === 'vext') {
-          addWire('b+.25', 't+.25', COLPAL.vext, 'bridge_vext', { sag: bridgeSag });
-        }
-        return;
-      }
-      var v3ref = pico.pinHole['3V3'];
-      var col = parseInt(v3ref.slice(1));
-      if (rail === 't+') {
-        addWire(takeTap(col, 'T'), 't+.2', COLPAL.v, 'feed_t+', { sag: 10 });
-      } else {
-        if (!railFed['t+']) feedPlusRail('t+', '3v3');
-        if (railFed['t+'] === '3v3') {
-          // 右端を回り込んで上＋レール→下＋レールへ渡す（ボード上を横切らない）
-          addWire('t+.25', 'b+.25', COLPAL.v, 'bridge_v', { sag: bridgeSag });
-        } else {
-          addWire(takeTap(col, 'T'), 'b+.1', COLPAL.v, 'feed_b+', { sag: 26 });
-        }
-      }
-    }
-    function railFor(kind, band) {
-      if (kind === 'gnd') {
-        var r = band === 'T' ? 't-' : 'b-';
-        feedGndRail(r);
-        return r;
-      }
-      var pref = band === 'T' ? ['t+', 'b+'] : ['b+', 't+'];
-      for (var i = 0; i < 2; i++) {
-        var rail = pref[i];
-        if (railFed[rail] === kind) return rail;
-        if (!railFed[rail]) { feedPlusRail(rail, kind); return rail; }
-      }
-      return pref[0];
-    }
-
-    // ---- 割当（列・ボード外スロット）----
-    var nextCol = pico.colN + 3;
-    function allocCols(n, comp) {
-      var shift = 0;
-      var ov = overrides && overrides[comp.compId];
-      if (ov && ov.dx) shift = Math.round(ov.dx / PITCH);
-      var c = Math.max(pico.colN + 2, nextCol + shift);
-      nextCol = Math.max(nextCol, c) + n + 1;
-      return c;
-    }
-    var botX = BX + 130, botY = BY + board.h + 46;
-    function allocBottom(w, comp) {
-      var ov = overrides && overrides[comp.compId];
-      var x = botX + ((ov && ov.dx) || 0);
-      botX += w + 40;
-      return { x: x, y: botY + ((ov && ov.dy) || 0) };
-    }
-    var rightX = BX + board.w + 50, rightY = BY + 20;
-    function allocRight(h, comp) {
-      var ov = overrides && overrides[comp.compId];
-      var y = rightY + ((ov && ov.dy) || 0);
-      rightY += h + 30;
-      return { x: rightX + ((ov && ov.dx) || 0), y: y };
-    }
-
-    function railKNear(col) {
-      var x = P['a' + Math.min(col, board.cols)].x;
-      var best = 1, bd = Infinity;
-      for (var k = 1; k <= 25; k++) {
-        var d = Math.abs(board.railX(k) - x);
-        if (d < bd) { bd = d; best = k; }
-      }
-      return best;
-    }
-
-    function chk(comp, rule, ok, detail) {
-      checks.push({ comp: comp, rule: rule, ok: !!ok, detail: detail || '' });
-    }
-    function connected(refA, refB) { return net.conn(netKeyOf(refA), netKeyOf(refB)); }
-    function isGnd(ref) { return connected(ref, GNDREF_B); }
-    function is3v3(ref) { return V3KEY && net.conn(netKeyOf(ref), V3KEY); }
-
-    function wireGpTo(gp, holeRef, color, wid, opt) {
-      var t = gpTap(gp);
-      if (!t) return null;
-      addWire(t.ref, holeRef, color, wid, opt);
-      return t;
-    }
-
-    // ============ 部品ハンドラ ============
-    var handlers = {
-
-      // LED（dk05流: 脚開き・点灯グロー・GP側グループ搭載）＋直列抵抗（寝かせ）
-      LED: function (c) {
-        var gi = gpInfo(c.pins.A.gp);
-        var topSide = gi && gi.band === 'T';
-        var col = allocCols(7, c);
-        var cC = col + 4, cA = col + 5;
-        var legRow = topSide ? 'd' : 'g';
-        var pr = placePart2('wokwi-led', c.compId, [['C', legRow + cC], ['A', legRow + cA]], P);
-        if (!pr.ok) return placeholder(c);
-        var resRow = topSide ? 'b' : 'i';
-        var rr = placePart2('wokwi-resistor', 'res_' + c.compId, [['2', resRow + cC], ['1', resRow + col]], P);
-        if (rr.ok) { partsSvg.push(rr.svg); grow(rr.bbox); }
-        partsSvg.push(pr.svg); grow(pr.bbox);
-        usedTaps[resRow + cC] = usedTaps[resRow + col] = 1;
-        usedTaps[legRow + cC] = usedTaps[legRow + cA] = 1;
-        var band = topSide ? 'T' : 'B';
-        var gRail = railFor('gnd', band);
-        addWire(takeTap(col, band), gRail + '.' + railKNear(col), COLPAL.gnd, c.compId + ':GND', { sag: 9 });
-        wireGpTo(c.pins.A.gp, takeTap(cA, band), nextSig(), c.compId + ':A');
-        var gpRef = pico.pinHole['GP' + parseInt(c.pins.A.gp)];
-        chk(c.compId, 'LED: GP→アノード', gpRef && connected(gpRef, legRow + cA));
-        chk(c.compId, 'LED: カソード→抵抗→GND',
-          connected(legRow + cC, resRow + cC) && isGnd(resRow + col), 'R先=' + gRail);
-        chk(c.compId, 'LED: アノードとカソードは非短絡', !connected(legRow + cA, legRow + cC));
+    var H = {
+      LED: function (c) {               // 信号が左から来る → アノード → カソード → 抵抗 → GND が左から右へ並ぶ
+        var col = pl.col[c.compId], T = pico.pin(c.pins.A.gp) && pico.pin(c.pins.A.gp).band === 'T', band = T ? 'T' : 'B';
+        var leg = T ? 'c' : 'g', rr = T ? 'd' : 'h', end = col + 5;
+        var r = placePart2('wokwi-resistor', 'res_' + c.compId, [['1', rr + (col + 1)], ['2', rr + end]], P);
+        var p = placePart2('wokwi-led', c.compId, [['A', leg + col], ['C', leg + (col + 1)]], P);
+        if (!p.ok) return ghost(c);
+        if (r.ok) { put(r); body(r.bbox, 1); }
+        put(p); body(p.bbox, 2, { x0: p.bbox.x0 + 14, x1: p.bbox.x1 - 14, y0: p.bbox.y0 + 14, y1: p.bbox.y1 - 14 });
+        use(leg + col, leg + (col + 1), rr + (col + 1), rr + end);
+        wire(c.compId + ':GND', pal.gnd, column(end, band), supply('gnd', band));
+        wire(c.compId + ':A', sig(c.pins.A.gp), gpHoles(c.pins.A.gp), column(col, band));
+        chk(c, 'LED: GP→アノード', toGp(c.pins.A.gp, leg + col));
+        chk(c, 'LED: カソード→抵抗→GND', and(same(leg + (col + 1), rr + (col + 1)), isGnd(rr + end)));
+        chk(c, 'LED: アノードとカソードは非短絡', not(same(leg + col, leg + (col + 1))));
       },
 
-      // タクトスイッチ（6mm 実寸・溝またぎ・曲げ脚）
-      BTN: function (c) {
-        var col = allocCols(4, c);
-        var art = PARTS['wokwi-pushbutton-6mm'];
-        if (!art) return placeholder(c);
-        var s = 1.35;
-        var pinMidX = (art.pins['1.l'].x + art.pins['1.r'].x) / 2;
-        var pinMidY = (art.pins['1.l'].y + art.pins['2.l'].y) / 2;
-        var cxT = (P['e' + col].x + P['e' + (col + 2)].x) / 2;
-        var cyT = (P['e' + col].y + P['f' + col].y) / 2;
-        var pr = placePartAt('wokwi-pushbutton-6mm', c.compId,
-          cxT - s * pinMidX, cyT - s * pinMidY, s, P);
-        grow(pr.bbox);
-        var pinHoles = { '1.l': 'e' + col, '1.r': 'e' + (col + 2), '2.l': 'f' + col, '2.r': 'f' + (col + 2) };
-        Object.keys(pinHoles).forEach(function (pn) {
-          preSvg.push(stub(P[c.compId + '.' + pn], P[pinHoles[pn]]));
-          usedTaps[pinHoles[pn]] = 1;
-        });
-        partsSvg.push(pr.svg);
-        net.union(netKeyOf('e' + col), netKeyOf('e' + (col + 2)));   // 端子1（上・常時導通ペア）
-        net.union(netKeyOf('f' + col), netKeyOf('f' + (col + 2)));   // 端子2（下・常時導通ペア）
-        wireGpTo(c.pins.SIG.gp, takeTap(col, 'B'), nextSig(), c.compId + ':SIG');
-        var other = c.pins.VCC;
-        if (other.gnd) {
-          var gRail = railFor('gnd', 'T');
-          addWire(takeTap(col, 'T'), gRail + '.' + railKNear(col), COLPAL.gnd, c.compId + ':GND', { sag: 9 });
-        } else if (other.v3v3) {
-          var vRail = railFor('3v3', 'T');
-          addWire(takeTap(col, 'T'), vRail + '.' + railKNear(col), COLPAL.v, c.compId + ':VCC', { sag: 9 });
-        }
-        chk(c.compId, 'タクトSW: 溝またぎ端子分離（非短絡）', !connected('e' + col, 'f' + col), 'e' + col + '×f' + col);
-        var gpRef2 = pico.pinHole['GP' + parseInt(c.pins.SIG.gp)];
-        chk(c.compId, 'タクトSW: GP→押下側端子', gpRef2 && connected(gpRef2, 'f' + col));
-        if (other.gnd) chk(c.compId, 'タクトSW: 対端子→GND', isGnd('e' + col));
-        if (other.v3v3) chk(c.compId, 'タクトSW: 対端子→3V3', is3v3('e' + col));
+      BTN: function (c) {               // 溝またぎ。信号ピンのある側の2本足を信号に使う
+        var col = pl.col[c.compId], art = PARTS['wokwi-pushbutton-6mm'], g = pico.pin(c.pins.SIG.gp);
+        if (!art) return ghost(c);
+        var s = 1.35, sb = g && g.band === 'T' ? 'T' : 'B', ob = sb === 'T' ? 'B' : 'T', sr = sb === 'T' ? 'e' : 'f', or = sb === 'T' ? 'f' : 'e';
+        var mx = (art.pins['1.l'].x + art.pins['1.r'].x) / 2, my = (art.pins['1.l'].y + art.pins['2.l'].y) / 2;
+        var a = put(placePartAt('wokwi-pushbutton-6mm', c.compId, (P['e' + col].x + P['e' + (col + 2)].x) / 2 - s * mx, (P['e' + col].y + P['f' + col].y) / 2 - s * my, s, P));
+        body(a.bbox, 4);
+        var ph = { '1.l': 'e' + col, '1.r': 'e' + (col + 2), '2.l': 'f' + col, '2.r': 'f' + (col + 2) };
+        Object.keys(ph).forEach(function (k) { var q = P[c.compId + '.' + k]; pre.push(function () { return stub(q, P[ph[k]]); }); use(ph[k]); });
+        links.push(['e' + col, 'e' + (col + 2)], ['f' + col, 'f' + (col + 2)]);          // いつもつながっている足どうし
+        var both = column(col, sb).concat(column(col + 2, sb)), other = column(col, ob).concat(column(col + 2, ob));
+        extra[parseInt(c.pins.SIG.gp)] = both;
+        wire(c.compId + ':SIG', sig(c.pins.SIG.gp), gpHoles(c.pins.SIG.gp), both);
+        if (c.pins.VCC.gnd) wire(c.compId + ':GND', pal.gnd, other, supply('gnd', ob));
+        else wire(c.compId + ':VCC', pal.v, other, supply('3v3', ob));
+        chk(c, 'タクトSW: 溝またぎ端子分離（非短絡）', not(same('e' + col, 'f' + col)));
+        chk(c, 'タクトSW: GP→押下側端子', toGp(c.pins.SIG.gp, sr + col));
+        if (c.pins.VCC.gnd) chk(c, 'タクトSW: 対端子→GND', isGnd(or + col));
+        else chk(c, 'タクトSW: 対端子→3V3', is3(or + col));
       },
 
-      // 外付け抵抗（プルアップ/ダウン: 盤面に寝かせて実装）
-      RES: function (c) {
-        var gpSpec = c.pins.A.gp != null ? c.pins.A : c.pins.B;
-        var railSpec = c.pins.A.gp != null ? c.pins.B : c.pins.A;
-        var gi = gpInfo(gpSpec.gp);
-        var topSide = gi && gi.band === 'T';
-        var col = allocCols(5, c);
-        var row = topSide ? 'b' : 'i';
-        var pr = placePart2('wokwi-resistor', c.compId, [['1', row + col], ['2', row + (col + 4)]], P);
-        if (!pr.ok) return placeholder(c);
-        partsSvg.push(pr.svg); grow(pr.bbox);
-        usedTaps[row + col] = usedTaps[row + (col + 4)] = 1;
-        wireGpTo(gpSpec.gp, takeTap(col + 4, topSide ? 'T' : 'B'), nextSig(), c.compId + ':GP');
-        var band = topSide ? 'T' : 'B';
-        if (railSpec.v3v3) {
-          var vRail = railFor('3v3', band);
-          addWire(takeTap(col, band), vRail + '.' + railKNear(col), COLPAL.v, c.compId + ':V', { sag: 9 });
-        } else {
-          var gRail = railFor('gnd', band);
-          addWire(takeTap(col, band), gRail + '.' + railKNear(col), COLPAL.gnd, c.compId + ':G', { sag: 9 });
-        }
-        var gpRef = pico.pinHole['GP' + parseInt(gpSpec.gp)];
-        chk(c.compId, '抵抗(' + (c.pull || '') + '): GP側接続', gpRef && connected(gpRef, row + (col + 4)));
-        chk(c.compId, '抵抗(' + (c.pull || '') + '): ' + (railSpec.v3v3 ? '3V3' : 'GND') + '側接続',
-          railSpec.v3v3 ? is3v3(row + col) : isGnd(row + col));
+      RES: function (c) {               // プルアップ／プルダウン。左端が信号、右端が電源
+        var g = c.pins.A.gp != null ? c.pins.A : c.pins.B, o = g === c.pins.A ? c.pins.B : c.pins.A;
+        var col = pl.col[c.compId], T = pico.pin(g.gp) && pico.pin(g.gp).band === 'T', band = T ? 'T' : 'B', row = T ? 'd' : 'g';
+        var a = placePart2('wokwi-resistor', c.compId, [['1', row + col], ['2', row + (col + 4)]], P);
+        if (!a.ok) return ghost(c);
+        put(a); body(a.bbox, 1); use(row + col, row + (col + 4));
+        wire(c.compId + ':GP', sig(g.gp), gpHoles(g.gp).concat(extra[parseInt(g.gp)] || []), column(col, band));
+        wire(c.compId + (o.v3v3 ? ':V' : ':G'), o.v3v3 ? pal.v : pal.gnd, column(col + 4, band), supply(o.v3v3 ? '3v3' : 'gnd', band));
+        chk(c, '抵抗(' + (c.pull || '') + '): GP側接続', toGp(g.gp, row + col));
+        chk(c, '抵抗(' + (c.pull || '') + '): ' + (o.v3v3 ? '3V3' : 'GND') + '側接続', (o.v3v3 ? is3 : isGnd)(row + (col + 4)));
       },
 
-      // 可変抵抗（3ピン: ADC=上辺GPのため上グループ・行c）
       POT: function (c) {
-        var col = allocCols(6, c);
-        var pr = placePart2('wokwi-potentiometer', c.compId, [['GND', 'c' + col], ['VCC', 'c' + (col + 2)]], P);
-        if (!pr.ok) return placeholder(c);
-        partsSvg.push(pr.svg); grow(pr.bbox);
-        ['c' + col, 'c' + (col + 1), 'c' + (col + 2)].forEach(function (h) { usedTaps[h] = 1; });
-        var vRail = railFor('3v3', 'T');
-        addWire(takeTap(col + 2, 'T'), vRail + '.' + railKNear(col + 2), COLPAL.v, c.compId + ':VCC', { sag: 9 });
-        var gRail = railFor('gnd', 'T');
-        addWire(takeTap(col, 'T'), gRail + '.' + railKNear(col), COLPAL.gnd, c.compId + ':GND', { sag: 9 });
-        wireGpTo(c.pins.SIG.gp, takeTap(col + 1, 'T'), nextSig(), c.compId + ':SIG');
-        var gpRef = pico.pinHole['GP' + parseInt(c.pins.SIG.gp)];
-        chk(c.compId, 'POT: SIG→ADCピン', gpRef && connected(gpRef, 'c' + (col + 1)));
-        chk(c.compId, 'POT: VCC→3V3', is3v3('c' + (col + 2)));
-        chk(c.compId, 'POT: GND→GND', isGnd('c' + col));
+        var col = pl.col[c.compId], a = placePart2('wokwi-potentiometer', c.compId, [['GND', 'a' + col], ['VCC', 'a' + (col + 2)]], P);
+        if (!a.ok) return ghost(c);
+        put(a); body(a.bbox, 3); use('a' + col, 'a' + (col + 1), 'a' + (col + 2));
+        wire(c.compId + ':VCC', pal.v, column(col + 2, 'T'), supply('3v3', 'T'));
+        wire(c.compId + ':GND', pal.gnd, column(col, 'T'), supply('gnd', 'T'));
+        wire(c.compId + ':SIG', sig(c.pins.SIG.gp), gpHoles(c.pins.SIG.gp), column(col + 1, 'T'));
+        chk(c, 'POT: SIG→ADCピン', toGp(c.pins.SIG.gp, 'a' + (col + 1)));
+        chk(c, 'POT: VCC→3V3', is3('a' + (col + 2)));
+        chk(c, 'POT: GND→GND', isGnd('a' + col));
       },
 
-      // CdS光センサモジュール（ボード外・右）
-      CDS: function (c) {
-        var slot = allocRight(120, c);
-        var pr = placePartAt('wokwi-photoresistor-sensor', c.compId, slot.x, slot.y, 0.85, P);
-        if (!pr.ok) return placeholder(c);
-        partsSvg.push(pr.svg); grow(pr.bbox);
-        var vRail = railFor('3v3', 'T');
-        addWire(c.compId + '.VCC', vRail + '.25', COLPAL.v, c.compId + ':VCC', { sag: 22 });
-        var gRail = railFor('gnd', 'T');
-        addWire(c.compId + '.GND', gRail + '.25', COLPAL.gnd, c.compId + ':GND', { sag: 30 });
-        var t = gpTap(c.pins.SIG.gp);
-        if (t) addWire(c.compId + '.AO', t.ref, nextSig(), c.compId + ':SIG', { sag: 38 });
-        var gpRef = pico.pinHole['GP' + parseInt(c.pins.SIG.gp)];
-        chk(c.compId, 'CDS: AO→ADCピン', gpRef && connected(c.compId + '.AO', gpRef));
-        chk(c.compId, 'CDS: VCC→3V3', is3v3(c.compId + '.VCC'));
-        chk(c.compId, 'CDS: GND→GND', isGnd(c.compId + '.GND'));
+      BUZZ: function (c) {              // 下側では上下を返し、本体を盤の外へ逃がす（＋が信号側に来る）
+        var col = pl.col[c.compId], T = pico.pin(c.pins.SIG.gp) && pico.pin(c.pins.SIG.gp).band === 'T', band = T ? 'T' : 'B', row = T ? 'a' : 'j';
+        var m = T ? col : col + 1, q = T ? col + 1 : col;
+        var a = placePart2('wokwi-buzzer', c.compId, [['1', row + m], ['2', row + q]], P);
+        if (!a.ok) return ghost(c);
+        put(a); body(a.bbox, 3); use(row + m, row + q);
+        wire(c.compId + ':GND', pal.gnd, column(m, band), supply('gnd', band));
+        wire(c.compId + ':SIG', sig(c.pins.SIG.gp), gpHoles(c.pins.SIG.gp), column(q, band));
+        chk(c, 'ブザー: GP→＋端子', toGp(c.pins.SIG.gp, row + q));
+        chk(c, 'ブザー: −端子→GND', isGnd(row + m));
       },
 
-      // 圧電ブザー（2ピン・GP側グループに搭載。pin1=−/pin2=＋）
-      BUZZ: function (c) {
-        var gi = gpInfo(c.pins.SIG.gp);
-        var topSide = gi && gi.band === 'T';
-        var col = allocCols(5, c);
-        var row = topSide ? 'd' : 'g';
-        var pr = placePart2('wokwi-buzzer', c.compId, [['1', row + col], ['2', row + (col + 1)]], P);
-        if (!pr.ok) return placeholder(c);
-        partsSvg.push(pr.svg); grow(pr.bbox);
-        usedTaps[row + col] = usedTaps[row + (col + 1)] = 1;
-        var band = topSide ? 'T' : 'B';
-        var gRail = railFor('gnd', band);
-        addWire(takeTap(col, band), gRail + '.' + railKNear(col), COLPAL.gnd, c.compId + ':GND', { sag: 9 });
-        wireGpTo(c.pins.SIG.gp, takeTap(col + 1, band), nextSig(), c.compId + ':SIG');
-        var gpRef = pico.pinHole['GP' + parseInt(c.pins.SIG.gp)];
-        chk(c.compId, 'ブザー: GP→＋端子', gpRef && connected(gpRef, row + (col + 1)));
-        chk(c.compId, 'ブザー: −端子→GND', isGnd(row + col));
-      },
-
-      // サーボ（ボード外・右）: PWM=GP / V+=外部電源 / GND
-      SERVO: function (c) {
-        var slot = allocRight(130, c);
-        var pr = placePartAt('wokwi-servo', c.compId, slot.x, slot.y, 0.9, P);
-        if (!pr.ok) return placeholder(c);
-        partsSvg.push(pr.svg); grow(pr.bbox);
-        var t = gpTap(c.pins.PWM.gp);
-        if (t) addWire(c.compId + '.PWM', t.ref, nextSig(), c.compId + ':PWM', { sag: 30 });
-        var vRail = railFor('vext', 'B');
-        addWire(c.compId + '.V+', vRail + '.25', COLPAL.vext, c.compId + ':V+', { sag: 18 });
-        var gRail = railFor('gnd', 'B');
-        addWire(c.compId + '.GND', gRail + '.25', COLPAL.gnd, c.compId + ':GND', { sag: 26 });
-        var gpRef = pico.pinHole['GP' + parseInt(c.pins.PWM.gp)];
-        chk(c.compId, 'サーボ: PWM→GP' + c.pins.PWM.gp, gpRef && connected(c.compId + '.PWM', gpRef));
-        chk(c.compId, 'サーボ: V+→外部電源', net.conn(netKeyOf(c.compId + '.V+'), VEXTKEY));
-        chk(c.compId, 'サーボ: GND→GND', isGnd(c.compId + '.GND'));
-      },
-
-      // 超音波センサ HC-SR04（上グループ行cに直挿し・本体はボード上方）
       HCSR04: function (c) {
-        var col = allocCols(7, c);
-        var pr = placePart2('wokwi-hc-sr04', c.compId, [['VCC', 'c' + col], ['GND', 'c' + (col + 3)]], P);
-        if (!pr.ok) return placeholder(c);
-        partsSvg.push(pr.svg); grow(pr.bbox);
-        for (var i = 0; i < 4; i++) usedTaps['c' + (col + i)] = 1;
-        var vRail = railFor('3v3', 'T');
-        addWire(takeTap(col, 'T'), vRail + '.' + railKNear(col), COLPAL.v, c.compId + ':VCC', { sag: 9 });
-        var gRail = railFor('gnd', 'T');
-        addWire(takeTap(col + 3, 'T'), gRail + '.' + railKNear(col + 3), COLPAL.gnd, c.compId + ':GND', { sag: 9 });
-        wireGpTo(c.pins.TRIG.gp, takeTap(col + 1, 'T'), nextSig(), c.compId + ':TRIG');
-        wireGpTo(c.pins.ECHO.gp, takeTap(col + 2, 'T'), nextSig(), c.compId + ':ECHO');
-        var trigRef = pico.pinHole['GP' + parseInt(c.pins.TRIG.gp)];
-        var echoRef = pico.pinHole['GP' + parseInt(c.pins.ECHO.gp)];
-        chk(c.compId, 'HC-SR04: TRIG→GP' + c.pins.TRIG.gp, trigRef && connected(trigRef, 'c' + (col + 1)));
-        chk(c.compId, 'HC-SR04: ECHO→GP' + c.pins.ECHO.gp, echoRef && connected(echoRef, 'c' + (col + 2)));
-        chk(c.compId, 'HC-SR04: VCC→3V3/GND→GND', is3v3('c' + col) && isGnd('c' + (col + 3)));
+        var col = pl.col[c.compId], a = placePart2('wokwi-hc-sr04', c.compId, [['VCC', 'a' + col], ['GND', 'a' + (col + 3)]], P);
+        if (!a.ok) return ghost(c);
+        put(a); body(a.bbox, 0, { x0: a.bbox.x0, y0: a.bbox.y0, x1: a.bbox.x1, y1: a.bbox.y1 - 2 });
+        for (var i = 0; i < 4; i++) use('a' + (col + i));
+        legs(col);
+        wire(c.compId + ':VCC', pal.v, column(col, 'T'), supply('3v3', 'T'));
+        wire(c.compId + ':GND', pal.gnd, column(col + 3, 'T'), supply('gnd', 'T'));
+        wire(c.compId + ':TRIG', sig(c.pins.TRIG.gp), gpHoles(c.pins.TRIG.gp), column(col + 1, 'T'));
+        wire(c.compId + ':ECHO', sig(c.pins.ECHO.gp), gpHoles(c.pins.ECHO.gp), column(col + 2, 'T'));
+        chk(c, 'HC-SR04: TRIG→GP' + c.pins.TRIG.gp, toGp(c.pins.TRIG.gp, 'a' + (col + 1)));
+        chk(c, 'HC-SR04: ECHO→GP' + c.pins.ECHO.gp, toGp(c.pins.ECHO.gp, 'a' + (col + 2)));
+        chk(c, 'HC-SR04: VCC→3V3/GND→GND', and(is3('a' + col), isGnd('a' + (col + 3))));
       },
 
-      // 温湿度センサ DHT22（上グループ行c・NCは未接続）
       DHT22: function (c) {
-        var col = allocCols(6, c);
-        var pr = placePart2('wokwi-dht22', c.compId, [['VCC', 'c' + col], ['GND', 'c' + (col + 3)]], P);
-        if (!pr.ok) return placeholder(c);
-        partsSvg.push(pr.svg); grow(pr.bbox);
-        for (var i = 0; i < 4; i++) usedTaps['c' + (col + i)] = 1;
-        var vRail = railFor('3v3', 'T');
-        addWire(takeTap(col, 'T'), vRail + '.' + railKNear(col), COLPAL.v, c.compId + ':VCC', { sag: 9 });
-        var gRail = railFor('gnd', 'T');
-        addWire(takeTap(col + 3, 'T'), gRail + '.' + railKNear(col + 3), COLPAL.gnd, c.compId + ':GND', { sag: 9 });
-        wireGpTo(c.pins.SIG.gp, takeTap(col + 1, 'T'), nextSig(), c.compId + ':SIG');
-        var gpRef = pico.pinHole['GP' + parseInt(c.pins.SIG.gp)];
-        chk(c.compId, 'DHT22: SDA→GP' + c.pins.SIG.gp, gpRef && connected(gpRef, 'c' + (col + 1)));
-        chk(c.compId, 'DHT22: VCC→3V3/GND→GND', is3v3('c' + col) && isGnd('c' + (col + 3)));
-        chk(c.compId, 'DHT22: NC未接続', !isGnd('c' + (col + 2)) && !is3v3('c' + (col + 2)));
+        var col = pl.col[c.compId], a = placePart2('wokwi-dht22', c.compId, [['VCC', 'a' + col], ['GND', 'a' + (col + 3)]], P);
+        if (!a.ok) return ghost(c);
+        put(a); body(a.bbox, 0, { x0: a.bbox.x0, y0: a.bbox.y0, x1: a.bbox.x1, y1: a.bbox.y1 - 12 });
+        for (var i = 0; i < 4; i++) use('a' + (col + i));
+        legs(col);
+        wire(c.compId + ':VCC', pal.v, column(col, 'T'), supply('3v3', 'T'));
+        wire(c.compId + ':GND', pal.gnd, column(col + 3, 'T'), supply('gnd', 'T'));
+        wire(c.compId + ':SIG', sig(c.pins.SIG.gp), gpHoles(c.pins.SIG.gp), column(col + 1, 'T'));
+        chk(c, 'DHT22: SDA→GP' + c.pins.SIG.gp, toGp(c.pins.SIG.gp, 'a' + (col + 1)));
+        chk(c, 'DHT22: VCC→3V3/GND→GND', and(is3('a' + col), isGnd('a' + (col + 3))));
+        chk(c, 'DHT22: NC未接続', function (n) { return !n.gnd('a' + (col + 2)) && !n.v3('a' + (col + 2)); });
       },
 
-      // I2C LCD1602（ボード外・下）
-      LCD: function (c) {
-        var slot = allocBottom(260, c);
-        var pr = placePartAt('wokwi-lcd1602', c.compId, slot.x, slot.y, 0.85, P);
-        if (!pr.ok) return placeholder(c);
-        partsSvg.push(pr.svg); grow(pr.bbox);
-        var gRail = railFor('gnd', 'B');
-        addWire(c.compId + '.GND', gRail + '.4', COLPAL.gnd, c.compId + ':GND', { sag: 16 });
-        var vRail = railFor('3v3', 'B');
-        addWire(c.compId + '.VCC', vRail + '.5', COLPAL.v, c.compId + ':VCC', { sag: 22 });
-        var tS = gpTap(c.pins.SDA.gp), tC = gpTap(c.pins.SCL.gp);
-        if (tS) addWire(c.compId + '.SDA', tS.ref, nextSig(), c.compId + ':SDA', { sag: 28 });
-        if (tC) addWire(c.compId + '.SCL', tC.ref, nextSig(), c.compId + ':SCL', { sag: 36 });
-        var sdaRef = pico.pinHole['GP' + parseInt(c.pins.SDA.gp)];
-        var sclRef = pico.pinHole['GP' + parseInt(c.pins.SCL.gp)];
-        chk(c.compId, 'LCD: SDA→GP' + c.pins.SDA.gp, sdaRef && connected(c.compId + '.SDA', sdaRef));
-        chk(c.compId, 'LCD: SCL→GP' + c.pins.SCL.gp, sclRef && connected(c.compId + '.SCL', sclRef));
-        chk(c.compId, 'LCD: VCC→3V3/GND→GND', is3v3(c.compId + '.VCC') && isGnd(c.compId + '.GND'));
-      },
-
-      // 7セグメントLED（溝またぎ・非等方スケールで c/h 行に直挿し）
-      SEG7: function (c) {
-        var col = allocCols(6, c);
-        var art = PARTS['wokwi-7segment'];
-        if (!art) return placeholder(c);
-        var sxx = SCL;
-        var syy = (P['h' + col].y - P['c' + col].y) / (art.pins['COM.1'].y - art.pins['COM.2'].y);
-        var tx = P['c' + col].x - sxx * art.pins['G'].x;
-        var ty = P['c' + col].y - syy * art.pins['G'].y;
-        var prefix = 'p' + (_uid++) + '_';
-        partsSvg.push('<g class="cv-comp" data-comp-id="' + c.compId + '" transform="translate(' + r2(tx) + ',' + r2(ty) + ') scale(' + r4(sxx) + ',' + r4(syy) + ')">' +
-          nsIds(art.inner, prefix) + '</g>');
-        grow({ x0: tx, y0: ty, x1: tx + sxx * art.w, y1: ty + syy * art.h });
-        var pinHoles = {
-          G: 'c' + col, F: 'c' + (col + 1), 'COM.2': 'c' + (col + 2), A: 'c' + (col + 3), B: 'c' + (col + 4),
-          E: 'h' + col, D: 'h' + (col + 1), 'COM.1': 'h' + (col + 2), C: 'h' + (col + 3), DP: 'h' + (col + 4)
-        };
-        Object.keys(pinHoles).forEach(function (k) { usedTaps[pinHoles[k]] = 1; });
-        net.union(netKeyOf(pinHoles['COM.1']), netKeyOf(pinHoles['COM.2']));  // 内部導通
-        var gRail = railFor('gnd', 'B');
-        addWire(takeTap(col + 2, 'B'), gRail + '.' + railKNear(col + 2), COLPAL.gnd, c.compId + ':COM', { sag: 9 });
+      SEG7: function (c) {              // 溝またぎ（c/h 行に直挿し）
+        var col = pl.col[c.compId], art = PARTS['wokwi-7segment'];
+        if (!art) return ghost(c);
+        var sy = (P['h' + col].y - P['c' + col].y) / (art.pins['COM.1'].y - art.pins['COM.2'].y);
+        var tx = P['c' + col].x - SCL * art.pins['G'].x, ty = P['c' + col].y - sy * art.pins['G'].y, px = 'p' + (_uid++) + '_';
+        parts.push(function () {
+          return '<g class="cv-comp" data-comp-id="' + c.compId + '"><g transform="translate(' + r2(tx) + ',' + r2(ty) + ') scale(' + r4(SCL) + ',' + r4(sy) + ')">' + nsIds(art.inner, px) + '</g></g>';
+        });
+        body({ x0: tx, y0: ty, x1: tx + SCL * art.w, y1: ty + sy * 78 }, 3);
+        var ph = { G: 'c' + col, F: 'c' + (col + 1), 'COM.2': 'c' + (col + 2), A: 'c' + (col + 3), B: 'c' + (col + 4), E: 'h' + col, D: 'h' + (col + 1), 'COM.1': 'h' + (col + 2), C: 'h' + (col + 3), DP: 'h' + (col + 4) };
+        Object.keys(ph).forEach(function (k) { use(ph[k]); });
+        links.push([ph['COM.1'], ph['COM.2']]);
+        wire(c.compId + ':COM', pal.gnd, column(col + 2, 'B').concat(column(col + 2, 'T')), supply('gnd', 'B'));
         ['A', 'B', 'C', 'D', 'E', 'F', 'G'].forEach(function (s) {
           if (!c.pins[s]) return;
-          var hRef = pinHoles[s];
-          var band = hRef[0] === 'c' ? 'T' : 'B';
-          wireGpTo(c.pins[s].gp, takeTap(parseInt(hRef.slice(1)), band), nextSig(), c.compId + ':' + s);
-          var gpRef = pico.pinHole['GP' + parseInt(c.pins[s].gp)];
-          chk(c.compId, '7セグ: ' + s + '→GP' + c.pins[s].gp, gpRef && connected(gpRef, hRef));
+          wire(c.compId + ':' + s, sig(c.pins[s].gp), gpHoles(c.pins[s].gp), column(parseInt(ph[s].slice(1)), ph[s][0] === 'c' ? 'T' : 'B'));
+          chk(c, '7セグ: ' + s + '→GP' + c.pins[s].gp, toGp(c.pins[s].gp, ph[s]));
         });
-        chk(c.compId, '7セグ: COM→GND', isGnd(pinHoles['COM.1']));
+        chk(c, '7セグ: COM→GND', isGnd(ph['COM.1']));
       },
 
-      // L293D + DCモーター（DIP溝またぎ＋モーターはボード外・右）
       L293D: function (c) {
-        var colL = allocCols(9, c);
-        var dip = drawL293D(board, colL, c.compId, P);
-        preSvg.push(dip.svg);
-        Object.keys(dip.holes).forEach(function (k) { usedTaps[dip.holes[k]] = 1; });
-        var H = dip.holes;
-        var slot = allocRight(110, c);
-        var mot = drawMotor(slot.x + 20, slot.y, 'motor_' + c.compId, 'DCモーター', P);
-        partsSvg.push(mot.svg); grow(mot.bbox);
-        var vRail = railFor('vext', 'B');
-        addWire(takeTap(colL + 7, 'B'), vRail + '.' + railKNear(colL + 7), COLPAL.vext, c.compId + ':VS', { sag: 9 });
-        var vRailT = railFor('vext', 'T');
-        addWire(takeTap(colL, 'T'), vRailT + '.' + railKNear(colL), COLPAL.vext, c.compId + ':VSS', { sag: 9 });
-        var gRail = railFor('gnd', 'B');
-        addWire(takeTap(colL + 3, 'B'), gRail + '.' + railKNear(colL + 3), COLPAL.gnd, c.compId + ':GND', { sag: 9 });
-        if (c.pins.EN && c.pins.EN.gp != null) {
-          wireGpTo(c.pins.EN.gp, takeTap(colL, 'B'), nextSig(), c.compId + ':EN');
-        } else {
-          addWire(takeTap(colL, 'B'), vRail + '.' + railKNear(colL), COLPAL.vext, c.compId + ':EN', { sag: 13 });
-        }
-        wireGpTo(c.pins.IN1.gp, takeTap(colL + 1, 'B'), nextSig(), c.compId + ':IN1');
-        wireGpTo(c.pins.IN2.gp, takeTap(colL + 6, 'B'), nextSig(), c.compId + ':IN2');
-        addWire(takeTap(colL + 2, 'B'), 'motor_' + c.compId + '.a', nextSig(), c.compId + ':OUT1', { sag: 32 });
-        addWire(takeTap(colL + 5, 'B'), 'motor_' + c.compId + '.b', nextSig(), c.compId + ':OUT2', { sag: 40 });
-        var in1Ref = pico.pinHole['GP' + parseInt(c.pins.IN1.gp)];
-        var in2Ref = pico.pinHole['GP' + parseInt(c.pins.IN2.gp)];
-        chk(c.compId, 'L293D: IN1→GP' + c.pins.IN1.gp, in1Ref && connected(in1Ref, H.IN1));
-        chk(c.compId, 'L293D: IN2→GP' + c.pins.IN2.gp, in2Ref && connected(in2Ref, H.IN2));
-        chk(c.compId, 'L293D: OUT1/OUT2→モーター',
-          connected(H.OUT1, 'motor_' + c.compId + '.a') && connected(H.OUT2, 'motor_' + c.compId + '.b'));
-        chk(c.compId, 'L293D: GND→GND', isGnd(H.GNDb1));
-        chk(c.compId, 'L293D: VS/VSS→外部電源', net.conn(netKeyOf(H.VS), VEXTKEY) && net.conn(netKeyOf(H.VSS), VEXTKEY));
-        if (c.pins.EN && c.pins.EN.gp != null) {
-          var enRef = pico.pinHole['GP' + parseInt(c.pins.EN.gp)];
-          chk(c.compId, 'L293D: EN→GP' + c.pins.EN.gp, enRef && connected(enRef, H.EN1));
-        } else {
-          chk(c.compId, 'L293D: EN→＋(常時有効)', net.conn(netKeyOf(H.EN1), netKeyOf(vRail + '.1')));
-        }
+        var L = pl.col[c.compId], d = drawL293D(board, L, c.compId, P), h = d.holes, ov = ovOf({ compId: 'motor_' + c.compId }), mid = 'motor_' + c.compId;
+        pre.push(function () { return d.svg; });
+        body(d.bbox, 2);
+        Object.keys(h).forEach(function (k) { use(h[k]); });
+        use('e' + (L + 1), 'e' + (L + 2), 'e' + (L + 5), 'e' + (L + 6));                  // 使わない足も穴はふさぐ
+        var M = window.PYCO_ART.motor(1.5 * PITCH), at = modAt({ compId: mid }, 24, colX(L + 2) - M.a, M.w, M.h + M.shaft + 22, M.a, M.y, false);   // OUT1・OUT2 の列の真下
+        var m = drawMotor(at.x, at.y, mid, 'DCモーター', P, pal.lbl, M);
+        parts.push(function () { return m.svg; }); body(m.bbox, 4); label(m.label);
+        wire(c.compId + ':VS', pal.vext, column(L + 7, 'B'), supply('vext', 'B'));
+        // IC を動かす電源 VCC1 は Pico の VBUS（5V）。レールは 3V3 と外部電源が使っているので、列から列へ直接つなぐ
+        wire(c.compId + ':VSS', pal.vbus, column(L, 'T'), vbusHoles());
+        wire(c.compId + ':GND', pal.gnd, column(L + 3, 'B').concat(column(L + 4, 'B')), supply('gnd', 'B'));
+        if (c.pins.EN && c.pins.EN.gp != null) wire(c.compId + ':EN', sig(c.pins.EN.gp), gpHoles(c.pins.EN.gp), column(L, 'B'));
+        else wire(c.compId + ':EN', pal.vbus, column(L, 'B'), column(L, 'T').concat(vbusHoles()));   // 速度制御なし＝いつも HIGH
+        vbusCols.push(L);                                                                 // 2個目の IC は、ここから分けてもよい
+        wire(c.compId + ':IN1', sig(c.pins.IN1.gp), gpHoles(c.pins.IN1.gp), column(L + 1, 'B'));
+        wire(c.compId + ':IN2', sig(c.pins.IN2.gp), gpHoles(c.pins.IN2.gp), column(L + 6, 'B'));
+        wire(c.compId + ':OUT1', SIG[sigN++ % SIG.length], column(L + 2, 'B'), pin(mid + '.a', 0, -1, G));
+        wire(c.compId + ':OUT2', SIG[sigN++ % SIG.length], column(L + 5, 'B'), pin(mid + '.b', 0, -1, G));
+        links.push([h.GNDb1, h.GNDb2], [h.GNDb1, h.GNDt1], [h.GNDb1, h.GNDt2]);          // 4本の GND は IC の中でつながっている
+        chk(c, 'L293D: IN1→GP' + c.pins.IN1.gp, toGp(c.pins.IN1.gp, h.IN1));
+        chk(c, 'L293D: IN2→GP' + c.pins.IN2.gp, toGp(c.pins.IN2.gp, h.IN2));
+        chk(c, 'L293D: OUT1/OUT2→モーター', and(same(h.OUT1, mid + '.a'), same(h.OUT2, mid + '.b')));
+        chk(c, 'L293D: GND→GND', isGnd(h.GNDb1));
+        chk(c, 'L293D: VCC2→外部電源', isExt(h.VS));
+        chk(c, 'L293D: VCC1→VBUS', isBus(h.VSS));
+        if (c.pins.EN && c.pins.EN.gp != null) chk(c, 'L293D: EN→GP' + c.pins.EN.gp, toGp(c.pins.EN.gp, h.EN1));
+        else chk(c, 'L293D: EN→VBUS(常時有効)', isBus(h.EN1));
       },
 
-      // ステッピングモーター 28BYJ-48 + ULN2003（両方ボード外）
-      STEPPER: function (c) {
-        var uslot = allocBottom(200, c);
-        var uln = drawUln(uslot.x + 20, uslot.y, 'uln_' + c.compId, P);
-        partsSvg.push(uln.svg); grow(uln.bbox);
-        var mslot = allocRight(200, c);
-        var pr = placePartAt('wokwi-stepper-motor', 'stp_' + c.compId, mslot.x, mslot.y, 0.75, P);
-        if (pr.ok) { partsSvg.push(pr.svg); grow(pr.bbox); }
-        ['IN1', 'IN2', 'IN3', 'IN4'].forEach(function (k, i) {
-          var t = gpTap(c.pins[k].gp);
-          if (t) addWire('uln_' + c.compId + '.' + k, t.ref, nextSig(), c.compId + ':' + k, { sag: 20 + i * 8 });
-        });
-        var vRail = railFor('vext', 'B');
-        addWire('uln_' + c.compId + '.VCC', vRail + '.8', COLPAL.vext, c.compId + ':VCC', { sag: 14 });
-        var gRail = railFor('gnd', 'B');
-        addWire('uln_' + c.compId + '.GND', gRail + '.9', COLPAL.gnd, c.compId + ':GND', { sag: 20 });
-        if (pr.ok) {
+      STEPPER: function (c) {           // ドライバ基板は盤の下、モーターはその右
+        var ks = ['IN1', 'IN2', 'IN3', 'IN4'], un = 'uln_' + c.compId, sn = 'stp_' + c.compId, art = PARTS['wokwi-stepper-motor'];
+        var at = modAt({ compId: un }, 120, sigX(c, 48), 184, 128, 0, 24, false);
+        var flip = !!(pico.pin(c.pins.IN1.gp) && pico.pin(c.pins.IN4.gp) && pico.pin(c.pins.IN1.gp).col < pico.pin(c.pins.IN4.gp).col);
+        var u = drawUln(at.x, at.y, un, P, flip);
+        parts.push(function () { return u.svg; }); body(u.bbox, 4);
+        ks.forEach(function (k) { wire(c.compId + ':' + k, sig(c.pins[k].gp), gpHoles(c.pins[k].gp), pin(un + '.' + k, -1, 0, 2 * G)); });
+        wire(c.compId + ':VCC', pal.vext, supply('vext', 'B'), pin(un + '.VCC', -1, 0, 2 * G));
+        wire(c.compId + ':GND', pal.gnd, supply('gnd', 'B'), pin(un + '.GND', -1, 0, 2 * G));
+        if (art) {                       // 横に倒して端子を左へ向け、ドライバの出力とまっすぐつなぐ
+          var ms = G / 9.6, ov = ovOf({ compId: sn }), w = art.h * ms, h = art.w * ms, px = 'p' + (_uid++) + '_';
+          var sx = snap(at.x + 184 + 48 + (ov.dx || 0)), ax = function (m) { return (flip ? art.w - art.pins[m].x : art.pins[m].x) * ms; }, sy = P[un + '.MA-'].y + snap(ov.dy || 0) - ax('A-');
+          ['A-', 'A+', 'B+', 'B-'].forEach(function (m) { P[sn + '.' + m] = { x: sx, y: snap(sy + ax(m)) }; });
+          parts.push(function () {
+            return '<g class="cv-comp" data-comp-id="' + sn + '"><g transform="translate(' + r2(sx + w) + ',' + r2(flip ? sy + h : sy) + ') rotate(90) scale(' + r4(flip ? -ms : ms) + ',' + r4(ms) + ')">' + nsIds(art.inner, px) + '</g></g>';
+          });
+          body({ x0: sx, y0: sy, x1: sx + w, y1: sy + h }, 3); botX = Math.max(botX, sx + w + 16);
           ['A-', 'A+', 'B+', 'B-'].forEach(function (m, i) {
-            addWire('uln_' + c.compId + '.M' + m, 'stp_' + c.compId + '.' + m,
-              ['#2f7de0', '#e0a52f', '#8e44ad', '#159a72'][i], c.compId + ':M' + m, { sag: 16 + i * 8 });
+            wire(c.compId + ':M' + m, ['#2f7de0', '#e0a52f', '#8e44ad', '#159a72'][i], pin(un + '.M' + m, 1, 0), pin(sn + '.' + m, -1, 0));
+            var p = P[un + '.M' + m], q = P[sn + '.' + m];
+            if (p.y === q.y && q.x > p.x) {        // 向かい合っていれば、まっすぐで決まり
+              wires[wires.length - 1].fixed = { pts: [{ x: p.x, y: p.y }, { x: q.x, y: q.y }], from: { ref: un + '.M' + m }, to: { ref: sn + '.' + m } };
+              obs.push({ x0: p.x, y0: p.y, x1: q.x, y1: q.y, pad: 4 });
+            }
           });
         }
-        ['IN1', 'IN2', 'IN3', 'IN4'].forEach(function (k) {
-          var gpRef = pico.pinHole['GP' + parseInt(c.pins[k].gp)];
-          chk(c.compId, 'ステッピング: ' + k + '→GP' + c.pins[k].gp,
-            gpRef && connected('uln_' + c.compId + '.' + k, gpRef));
-        });
-        chk(c.compId, 'ステッピング: 電源→外部電源/GND',
-          net.conn(netKeyOf('uln_' + c.compId + '.VCC'), VEXTKEY) && isGnd('uln_' + c.compId + '.GND'));
-        if (pr.ok) chk(c.compId, 'ステッピング: モーター4線',
-          connected('uln_' + c.compId + '.MA-', 'stp_' + c.compId + '.A-') &&
-          connected('uln_' + c.compId + '.MB-', 'stp_' + c.compId + '.B-'));
+        ks.forEach(function (k) { chk(c, 'ステッピング: ' + k + '→GP' + c.pins[k].gp, toGp(c.pins[k].gp, un + '.' + k)); });
+        chk(c, 'ステッピング: 電源→外部電源/GND', and(isExt(un + '.VCC'), isGnd(un + '.GND')));
+        if (art) chk(c, 'ステッピング: モーター4線', and(same(un + '.MA-', sn + '.A-'), same(un + '.MB-', sn + '.B-')));
       },
 
-      // 外部電源（電池ボックス・ボード外の左下）: b+/b- レールに給電
+      LCD: function (c) {
+        var top = opt.top && sideOf(c) === 'T', w = 302.4 * MOD, h = 136.1 * MOD, at = modAt(c, 72, sigX(c, 48), w, h, 4 * MOD, 32 * MOD, top);
+        var a = placePartAt('wokwi-lcd1602', c.compId, at.x, at.y, MOD, P);
+        if (!a.ok) return ghost(c);
+        put(a); body(a.bbox, 3);
+        wire(c.compId + ':GND', pal.gnd, supply('gnd', top ? 'T' : 'B'), pin(c.compId + '.GND', -1, 0, 2 * G));
+        wire(c.compId + ':VCC', pal.v, supply('3v3', top ? 'T' : 'B'), pin(c.compId + '.VCC', -1, 0, 2 * G));
+        ['SDA', 'SCL'].forEach(function (k) {
+          wire(c.compId + ':' + k, sig(c.pins[k].gp), gpHoles(c.pins[k].gp), pin(c.compId + '.' + k, -1, 0, 2 * G));
+          chk(c, 'LCD: ' + k + '→GP' + c.pins[k].gp, toGp(c.pins[k].gp, c.compId + '.' + k));
+        });
+        chk(c, 'LCD: VCC→3V3/GND→GND', and(is3(c.compId + '.VCC'), isGnd(c.compId + '.GND')));
+      },
+
+      SERVO: function (c) {
+        var w = 170 * MOD, at = modAt(c, 56, sigX(c, 40), w, 82 * MOD, 0, 50 * MOD, false), a = placePartAt('wokwi-servo', c.compId, at.x, at.y, MOD, P);
+        if (!a.ok) return ghost(c);
+        put(a); a.bbox.y1 = at.y + 84 * MOD; body(a.bbox, 3);
+        wire(c.compId + ':PWM', sig(c.pins.PWM.gp), gpHoles(c.pins.PWM.gp), pin(c.compId + '.PWM', -1, 0, 2 * G));
+        wire(c.compId + ':V+', pal.vext, supply('vext', 'B'), pin(c.compId + '.V+', -1, 0, 2 * G));
+        wire(c.compId + ':GND', pal.gnd, supply('gnd', 'B'), pin(c.compId + '.GND', -1, 0, 2 * G));
+        chk(c, 'サーボ: PWM→GP' + c.pins.PWM.gp, toGp(c.pins.PWM.gp, c.compId + '.PWM'));
+        chk(c, 'サーボ: V+→外部電源', isExt(c.compId + '.V+'));
+        chk(c, 'サーボ: GND→GND', isGnd(c.compId + '.GND'));
+      },
+
+      CDS: function (c) {               // 端子が右向きなので、信号ピンの左上に置く
+        var g = pico.pin(c.pins.SIG.gp), w = 173.7 * MOD, at = modAt(c, 0, (g ? colX(g.col) : BX) - 40 - w, w, 61.5 * MOD, 172 * MOD, 16 * MOD, true);
+        var a = placePartAt('wokwi-photoresistor-sensor', c.compId, at.x, at.y, MOD, P);
+        if (!a.ok) return ghost(c);
+        put(a); body(a.bbox, 3); P[c.compId + '.AO'].y = P[c.compId + '.VCC'].y + 3 * G;
+        wire(c.compId + ':VCC', pal.v, supply('3v3', 'T'), pin(c.compId + '.VCC', 1, 0, 2 * G));
+        wire(c.compId + ':GND', pal.gnd, supply('gnd', 'T'), pin(c.compId + '.GND', 1, 0, 2 * G));
+        wire(c.compId + ':SIG', sig(c.pins.SIG.gp), gpHoles(c.pins.SIG.gp), pin(c.compId + '.AO', 1, 0, 2 * G));
+        chk(c, 'CDS: AO→ADCピン', toGp(c.pins.SIG.gp, c.compId + '.AO'));
+        chk(c, 'CDS: VCC→3V3', is3(c.compId + '.VCC'));
+        chk(c, 'CDS: GND→GND', isGnd(c.compId + '.GND'));
+      },
+
       EXTPWR: function (c) {
-        var slot = { x: BX - 15, y: BY + board.h + 46 };
-        var ov = overrides && overrides[c.compId];
-        if (ov) { slot.x += ov.dx || 0; slot.y += ov.dy || 0; }
-        var bat = drawBattery(slot.x, slot.y, c.compId, '外部電源（モーター用）', P);
-        partsSvg.push(bat.svg); grow(bat.bbox);
-        railFed['b+'] = 'vext';
-        addWire(c.compId + '.+', 'b+.1', COLPAL.vext, c.compId + ':+', { sag: 14 });
-        feedGndRail('b-');
-        addWire(c.compId + '.-', 'b-.1', COLPAL.gnd, c.compId + ':-', { sag: 22 });
-        chk(c.compId, '外部電源: −→GND共通（Picoと共通GND）', isGnd(c.compId + '.-'));
-        chk(c.compId, '外部電源: +→＋レール', connected(c.compId + '.+', 'b+.1'));
+        // 箱の上に部品名の分（NAME_H）をあける。端子の線は箱の前を下へ抜ける（3マス）
+        var S = window.PYCO_ART.psu(window.PYCO_ART.PSU_VOLT), NAME_H = 24, ov = ovOf(c), at;
+        if (opt.right) { at = modAt(c, 56, BX, S.w, S.h + NAME_H, S.a, NAME_H + S.y, false); at.y += NAME_H; }
+        else { at = { x: snap(BX + S.a + (ov.dx || 0)) - S.a, y: snap(BOT + NAME_H + S.y + (ov.dy || 0)) - S.y }; botX = BX + S.w + 24; }
+        var b = drawPsu(at.x, at.y, c.compId, P, pal.lbl, S);
+        parts.push(function () { return b.svg; }); body(b.bbox, 4); label(b.label);
+        wire(c.compId + ':+', pal.vext, pin(c.compId + '.+', 0, 1, 3 * G), rail('b+'));
+        wire(c.compId + ':-', pal.gnd, pin(c.compId + '.-', 0, 1, 3 * G), rail('b-'));
+        chk(c, '安定化電源: −→GND共通（Picoと共通GND）', isGnd(c.compId + '.-'));
+        chk(c, '安定化電源: +→＋レール', same(c.compId + '.+', 'b+.1'));
       }
     };
-
-    function placeholder(c) {
-      var col = allocCols(4, c);
-      var h = P['c' + Math.min(col, board.cols)];
-      partsSvg.push('<g class="cv-comp" data-comp-id="' + c.compId + '">' +
-        '<rect x="' + (h.x - 34) + '" y="' + (h.y - 20) + '" width="68" height="40" rx="6" fill="#eceae3" stroke="#b9b3a6" stroke-width="1.5" stroke-dasharray="4 3"/>' +
-        '<text x="' + h.x + '" y="' + (h.y + 4) + '" text-anchor="middle" font-size="11" fill="#7a7566">' + c.type + '</text></g>');
-      chk(c.compId, 'プレースホルダ（アート未取得）', false);
+    function sigCols(c) { return Object.keys(c.pins).map(function (k) { var p = c.pins[k]; return p && p.gp != null ? pico.pin(p.gp) : null; }).filter(Boolean); }
+    function sideOf(c) { var s = sigCols(c); return s.filter(function (p) { return p.band === 'T'; }).length * 2 > s.length ? 'T' : 'B'; }
+    function sigX(c, off) { var s = sigCols(c); return s.length ? colX(Math.max.apply(0, s.map(function (p) { return p.col; }))) + off : BX; }
+    function ghost(c) {
+      var col = Math.min(pl.col[c.compId] || 24, board.cols - 3), h = P['c' + (col + 1)];
+      body({ x0: h.x - 34, y0: h.y - 20, x1: h.x + 34, y1: h.y + 20 }, 3);
+      parts.push(function () {
+        return '<g class="cv-comp" data-comp-id="' + c.compId + '"><rect x="' + (h.x - 34) + '" y="' + (h.y - 20) + '" width="68" height="40" rx="6" fill="#eceae3" stroke="#b9b3a6" stroke-width="1.5" stroke-dasharray="4 3"/>' +
+          '<text x="' + h.x + '" y="' + (h.y + 4) + '" text-anchor="middle" font-size="11" fill="#7a7566">' + c.type + '</text></g>';
+      });
+      chk(c, 'プレースホルダ（アート未取得）', function () { return false; });
     }
 
-    // EXTPWR を最初に（レール割当確定）→ 盤上部品 → ボード外モジュール
-    var order = comps.slice().sort(function (a, b) {
-      var rank = { EXTPWR: 0, RES: 1, LED: 2, BTN: 3, BUZZ: 4, POT: 5, HCSR04: 6, DHT22: 7, SEG7: 8, L293D: 9, STEPPER: 10, LCD: 11, SERVO: 12, CDS: 13 };
-      return (rank[a.type] == null ? 99 : rank[a.type]) - (rank[b.type] == null ? 99 : rank[b.type]);
-    });
-    order.forEach(function (c) {
-      (handlers[c.type] || placeholder)(c);
-    });
+    var links = [];
+    // 盤外モジュールは、信号ピンが左にあるものから左へ置く
+    comps.slice().sort(function (a, b) {
+      var ma = /^(LCD|SERVO|STEPPER|L293D)$/.test(a.type), mb = /^(LCD|SERVO|STEPPER|L293D)$/.test(b.type);
+      if (ma && mb) return (a.type === 'L293D') - (b.type === 'L293D') || (a.type === 'L293D' ? pl.col[a.compId] - pl.col[b.compId] : sigX(a, 0) - sigX(b, 0)) || (a.compId < b.compId ? -1 : 1);
+      if (opt.right && a.type !== b.type && (a.type === 'EXTPWR' || b.type === 'EXTPWR')) return a.type === 'EXTPWR' ? 1 : -1;   // 右端に置くなら最後
+      return TYPE_ORDER.indexOf(a.type) - TYPE_ORDER.indexOf(b.type) || comps.indexOf(a) - comps.indexOf(b);
+    }).forEach(function (c) { (H[c.type] || ghost)(c); });
 
-    return {
-      preSvg: preSvg.join('\n'), partsSvg: partsSvg.join('\n'),
-      wiresSvg: wires.render(), wireCount: wires.count(),
-      checks: checks, bounds: bounds
+    // レールへの給電（どの GND ピン・どの穴から取ってもよい）。使われなかったレールの分は後で外す
+    wire('feed_b-', pal.gnd, gnds('B'), rail('b-'));
+    wire('feed_t-', pal.gnd, gnds('T'), rail('t-'));
+    var v3 = pico.pinHole['3V3'];
+    if (v3) {
+      wire('feed_t+', pal.v, column(parseInt(v3.slice(1)), 'T'), rail('t+'));
+      if (!hasExt) wire('bridge_v', pal.v, rail('t+'), rail('b+'));
+    }
+    return { board: board, pre: pre, parts: parts, checks: checks, obs: obs, wires: wires, used: used, bounds: bounds, links: links, labels: labels };
+  }
+
+  // ---- 4. 配線 ----
+  function routeAll(L, effort, rails) {
+    var P = L.board.POINTS, b = L.bounds, m = 40;
+    function feedOf(id) { return id === 'bridge_v' ? 'b+' : (/^feed_/.test(id) ? id.slice(5) : null); }
+    function open(ref) {                  // 空いていて、部品の下に隠れていない穴か
+      if (L.used[ref]) return false;
+      var q = P[ref]; if (!q) return false;
+      return !L.obs.some(function (o) { return !o.pin && q.x > o.x0 - o.pad - 2 && q.x < o.x1 + o.pad + 2 && q.y > o.y0 - o.pad - 2 && q.y < o.y1 + o.pad + 2; });
+    }
+    function terms(list, self) {
+      var out = [];
+      list.forEach(function (t) {
+        if (t.dx != null) { var q = P[t.ref]; if (q) out.push({ x: q.x, y: q.y, dx: t.dx, dy: t.dy, stub: t.stub, ref: t.ref, hole: t.ref }); return; }
+        var rl = /^([tb][+-])\./.exec(t.ref);
+        if (rl && rl[1] !== self && rails && !rails[rl[1]]) return;
+        if (open(t.ref)) out.push({ x: P[t.ref].x, y: P[t.ref].y, dx: 0, dy: 1, stub: 0, dot: true, cost: t.cost || 0, ref: t.ref, hole: t.ref });
+      });
+      return out;
+    }
+    var ws = L.wires.filter(function (w) { var f = feedOf(w.id); if (w.fixed) return false; return !f || !rails || rails[f]; }).map(function (w) {
+      var f = feedOf(w.id);
+      return { id: w.id, net: w.id, from: terms(w.from, f), to: terms(w.to, f) };   // 合流できないので、線ごとに別のネットとして扱う
+    }).filter(function (w) { return w.from.length && w.to.length; });
+    var ys = L.board.ys, zones = [];
+    ['t-', 't+', 'b+', 'b-'].forEach(function (r) { zones.push({ x0: BX, x1: BX + L.board.w, y0: BY + ys[r], y1: BY + ys[r], h: 14, v: 0 }); });
+    'abcdefghij'.split('').forEach(function (r) { zones.push({ x0: BX, x1: BX + L.board.w, y0: BY + ys[r], y1: BY + ys[r], h: 1, v: 0 }); });
+    zones.push({ x0: BX - G, x1: BX + G, y0: BY, y1: BY + L.board.h, h: 0, v: 8 }, { x0: BX + L.board.w - G, x1: BX + L.board.w + G, y0: BY, y1: BY + L.board.h, h: 0, v: 8 });
+    var obs = L.obs.concat(L.labels.map(function (q) { return { x0: q.x0, y0: q.y0, x1: q.x1, y1: q.y1, pad: 4 }; }));
+    var sol = window.PYCO_ROUTER.route({ step: G, obstacles: obs, zones: zones, bounds: { x0: b.x0 - m, y0: b.y0 - m, x1: b.x1 + m, y1: b.y1 + m }, wires: ws, effort: effort });
+    L.wires.forEach(function (w) { if (w.fixed) sol.paths[w.id] = w.fixed; });
+    return sol;
+  }
+  function usedRails(L, sol) {            // 部品が実際に使ったレールだけ残す
+    var r = {};
+    Object.keys(sol.paths).forEach(function (id) {
+      if (/^(feed_|bridge_)/.test(id)) return;
+      [sol.paths[id].from, sol.paths[id].to].forEach(function (t) { var m = t && /^([tb][+-])\./.exec(t.ref); if (m) r[m[1]] = 1; });
+    });
+    if (r['b+'] && L.wires.some(function (w) { return w.id === 'bridge_v'; })) r['t+'] = 1;
+    return r;
+  }
+
+  function pathD(pts) {                   // 角を丸めた折れ線
+    var d = 'M' + r2(pts[0].x) + ',' + r2(pts[0].y);
+    for (var i = 1; i < pts.length - 1; i++) {
+      var a = pts[i - 1], p = pts[i], c = pts[i + 1], la = Math.hypot(p.x - a.x, p.y - a.y), lc = Math.hypot(c.x - p.x, c.y - p.y), q = Math.min(6, la / 2, lc / 2);
+      d += ' L' + r2(p.x - (p.x - a.x) / la * q) + ',' + r2(p.y - (p.y - a.y) / la * q) + ' Q' + r2(p.x) + ',' + r2(p.y) + ' ' + r2(p.x + (c.x - p.x) / lc * q) + ',' + r2(p.y + (c.y - p.y) / lc * q);
+    }
+    var e = pts[pts.length - 1];
+    return d + ' L' + r2(e.x) + ',' + r2(e.y);
+  }
+
+  function solve(comps, overrides, pal) {
+    var probe = makeBoard(35), pico = placePico(probe, 2);
+    if (!pico) return null;
+    pico.pin = function (gp) { var r = pico.pinHole['GP' + parseInt(gp)]; return r ? { ref: r, col: parseInt(r.slice(1)), band: r[0] === 'c' ? 'T' : 'B' } : null; };
+    var units = unitsOf(comps, pico.pin), best = null, seen = {};
+    function rank(u) { return TYPE_ORDER.indexOf(u.comps[0].type); }
+    var orders = [
+      function (a, b) { return b.key - a.key || a.n - b.n; },                    // 信号ピンが右にあるものから
+      function (a, b) { return rank(a) - rank(b) || b.key - a.key || a.n - b.n; },   // 種類ごと
+      function (a, b) { return a.key - b.key || a.n - b.n; },
+      function (a, b) { return a.n - b.n; }
+    ];
+    orders.forEach(function (o) {
+      var pl = plan(units, o, pico.colN, overrides), topAble = comps.some(function (c) { return c.type === 'LCD' && pico.pin(c.pins.SDA.gp) && pico.pin(c.pins.SDA.gp).band === 'T'; });
+      var opts = [{}]; if (topAble) opts.push({ top: true });
+      if (comps.some(function (c) { return c.type === 'EXTPWR'; })) opts = opts.concat(opts.map(function (q) { return { top: q.top, right: true }; }));
+      opts.forEach(function (opt) {
+        var key = JSON.stringify([opt, pl.col]); if (seen[key]) return; seen[key] = 1;
+        var L = layout(comps, pl, pico, overrides, opt, pal), s = routeAll(L, 0, null);
+        var cost = s.cost + (L.board.cols - 35) * 30 + (L.bounds.y1 - L.bounds.y0 + L.bounds.x1 - L.bounds.x0) * 2;
+        if (!best || cost < best.cost) best = { cost: cost, L: L, s: s };
+      });
+    });
+    var L = best.L, rails = usedRails(L, best.s), sol = routeAll(L, 1, rails), again = usedRails(L, sol);
+    if (Object.keys(again).length < Object.keys(rails).length) sol = routeAll(L, 1, again);
+    return { pico: pico, L: L, sol: sol };
+  }
+
+  // 描いた線の両端だけを見て導通をたどり、接続を照合する
+  function verify(L, pico, paths) {
+    var net = NetGraph(), k = netKeyOf;
+    net.union(k('j' + pico.gndBot[0]), k('a' + pico.gndTop[0]));
+    pico.gndBot.forEach(function (c) { net.union(k('j' + c), k('j' + pico.gndBot[0])); });
+    pico.gndTop.forEach(function (c) { net.union(k('a' + c), k('a' + pico.gndTop[0])); });
+    L.links.forEach(function (q) { net.union(k(q[0]), k(q[1])); });
+    Object.keys(paths).forEach(function (id) { var p = paths[id]; if (p.from && p.to) net.union(k(p.from.ref), k(p.to.ref)); });
+    var V3 = pico.pinHole['3V3'], VB = pico.pinHole.VBUS, n = {
+      same: function (a, b) { return net.conn(k(a), k(b)); },
+      gnd: function (a) { return net.conn(k(a), k('j' + pico.gndBot[0])); },
+      v3: function (a) { return !!V3 && net.conn(k(a), k(V3)); },
+      ext: function (a) { return net.conn(k(a), 'pt:extpwr.+'); },
+      vbus: function (a) { return !!VB && net.conn(k(a), k(VB)); }
     };
+    var out = L.checks.map(function (c) { var ok = false; try { ok = !!c.f(n); } catch (e) { /* 穴が無い */ } return { comp: c.comp, rule: c.rule, ok: ok, detail: '' }; });
+    var short = (V3 && n.gnd(V3)) || n.gnd('extpwr.+') || (V3 && n.ext(V3)) || (VB && (n.gnd(VB) || n.v3(VB) || n.ext(VB)));
+    if (short) out.push({ comp: '電源', rule: '電源どうしが短絡していない', ok: false, detail: '' });
+    return out;
   }
 
   // ============================================================
   //  メイン: generateCircuitSVG
   // ============================================================
+  var memo = { key: null, val: null };
+  function message(t) {
+    return { svg: '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="420" height="120" viewBox="0 0 420 120"><text x="20" y="60" fill="#c0392b" font-size="14">' + t + '</text></svg>', compCount: 0, wireCount: 0 };
+  }
   window.generateCircuitSVG = function (workspace, options) {
     options = options || {};
-    var overrides = options.overrides || {};
-    var parsed = parseBlocks(workspace);
-    var comps = parsed.comps;
+    var overrides = options.overrides || {}, pal = options.dark ? PAL_DARK : PAL_LIGHT;
+    var parsed = parseBlocks(workspace), comps = parsed.comps;
+    if (!window.PYCO_ROUTER) return message('circuit_router.js が読み込まれていません');
+    if (!PARTS['pi-pico']) return message('circuit_parts_data.js が読み込まれていません');
 
-    var colNeed = 24;
-    comps.forEach(function (c) {
-      colNeed += ({ LED: 8, BTN: 5, RES: 6, POT: 7, BUZZ: 6, HCSR04: 8, DHT22: 7, SEG7: 7, L293D: 10 })[c.type] || 0;
+    // 部品とドラッグ量が同じなら、前の結果をそのまま使う（ブロックを動かすたびに解き直さない）
+    var key = JSON.stringify([comps, overrides, !!options.dark]);
+    if (options.noCache || memo.key !== key) { memo.val = solve(comps, overrides, pal); memo.key = key; }
+    var R = memo.val, L = R.L, pico = R.pico, board = L.board, P = board.POINTS, paths = R.sol.paths;
+
+    // 図の範囲は線も含めて決める
+    var b = { x0: L.bounds.x0, y0: L.bounds.y0, x1: L.bounds.x1, y1: L.bounds.y1 }, segs = [];
+    var list = L.wires.filter(function (w) { return paths[w.id]; });
+    list.forEach(function (w) {
+      var p = paths[w.id].pts;
+      p.forEach(function (q, i) {
+        b.x0 = Math.min(b.x0, q.x - 4); b.x1 = Math.max(b.x1, q.x + 4); b.y0 = Math.min(b.y0, q.y - 4); b.y1 = Math.max(b.y1, q.y + 4);
+        if (i) segs.push({ x0: Math.min(q.x, p[i - 1].x) - 3, x1: Math.max(q.x, p[i - 1].x) + 3, y0: Math.min(q.y, p[i - 1].y) - 3, y1: Math.max(q.y, p[i - 1].y) + 3 });
+      });
     });
-    var cols = Math.max(34, colNeed);
-
-    var board = makeBoard(cols);
-    var pico = placePico(board, 2);
-    if (!pico) {
-      return {
-        svg: '<svg xmlns="http://www.w3.org/2000/svg" width="420" height="120" viewBox="0 0 420 120"><text x="20" y="60" fill="#c0392b" font-size="14">circuit_parts_data.js が読み込まれていません</text></svg>',
-        compCount: 0, wireCount: 0
-      };
-    }
-
-    var circuit = buildCircuit(board, pico, comps, overrides);
-
-    var b = circuit.bounds;
-    var pad = 24;
-    var vx = Math.min(b.x0, BX) - pad, vy = Math.min(b.y0, BY - PITCH) - pad;
-    var vx1 = Math.max(b.x1, BX + board.w) + pad, vy1 = Math.max(b.y1, BY + board.h) + pad;
-
-    var overlay = [];
-    if (parsed.onboardLedOn) {
-      vy -= 26;
-      overlay.push('<text x="' + pico.cx + '" y="' + (vy + 22) + '" text-anchor="middle" font-size="13" fill="#2e7d32" font-weight="bold">GP25 = オンボードLED（外部配線なし）</text>');
-    }
-    (parsed.badPins || []).forEach(function (bp, i) {
-      if (i === 0) vy -= 20;
-      overlay.push('<text x="' + pico.cx + '" y="' + (vy + 42 + i * 16) + '" text-anchor="middle" font-size="12" fill="#c0392b">GP' + bp.gp + ' は内部専用ピンです</text>');
+    // 列番号は盤の上下に印刷されている。線や部品に隠れるものは描かない
+    function clear(r) { function hit(o) { return r.x0 < o.x1 && r.x1 > o.x0 && r.y0 < o.y1 && r.y1 > o.y0; } return !segs.some(hit) && !L.obs.some(hit); }
+    var nums = '';
+    for (var c = 5; c <= board.cols; c += 5) [BY + board.ys.a - 8, BY + board.ys.j + 16].forEach(function (y) {
+      var x = P['a' + c].x;
+      if (clear({ x0: x - 7, x1: x + 7, y0: y - 9, y1: y + 2 })) nums += '<text x="' + x + '" y="' + y + '" fill="#9a9484" font-size="10" text-anchor="middle">' + c + '</text>';
     });
-    if (comps.length === 0 && !parsed.onboardLedOn && (parsed.badPins || []).length === 0) {
-      overlay.push('<text x="' + pico.cx + '" y="' + (vy1 + 28) + '" text-anchor="middle" font-size="20" fill="#b7b1a3">MicroPython ブロックを追加すると</text>');
-      overlay.push('<text x="' + pico.cx + '" y="' + (vy1 + 56) + '" text-anchor="middle" font-size="20" fill="#b7b1a3">ブレッドボード配線図が表示されます</text>');
+    ['a', 'j'].forEach(function (r) {
+      var y = BY + board.ys[r] + 3.5;
+      if (clear({ x0: BX + 5, x1: BX + 13, y0: y - 8, y1: y + 3 })) nums += '<text x="' + (BX + 9) + '" y="' + y + '" fill="#9a9484" font-size="10" text-anchor="middle">' + r + '</text>';
+    });
+    var wiresSvg = list.map(function (w) {
+      var p = paths[w.id].pts, a = p[0], z = p[p.length - 1];
+      function dot(q) { return '<circle cx="' + r2(q.x) + '" cy="' + r2(q.y) + '" r="3.8" fill="' + w.color + '"/>'; }
+      return '<g class="bb-wire" data-wire-id="' + w.id + '"><path d="' + pathD(p) + '" fill="none" stroke="' + w.color + '" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/>' + dot(a) + dot(z) + '</g>';
+    }).join('\n');
+
+    var pad = 24, vx = b.x0 - pad, vy = b.y0 - pad, vx1 = b.x1 + pad, vy1 = b.y1 + pad;
+    var overlay = [], bad = parsed.badPins || [];
+    function say(x, y, size, color, text, bold) {
+      overlay.push('<text x="' + r2(x) + '" y="' + r2(y) + '" text-anchor="middle" font-size="' + size + '" fill="' + color + '"' + (bold ? ' font-weight="bold"' : '') + '>' + text + '</text>');
+    }
+    if (parsed.onboardLedOn) { vy -= 20; say(pico.cx, vy + 22, 13, pal.ok, 'GP25 = オンボードLED（外部配線なし）', true); }
+    if (bad.length) { vy -= 16 * bad.length + 4; bad.forEach(function (bp, i) { say(pico.cx, vy + 18 + i * 16, 12, pal.ng, 'GP' + bp.gp + ' は内部専用ピンです'); }); }
+    // 案内文はブロックが1つも無いときだけ（待つ・くり返すだけのプログラムで「追加して」と出さない）
+    var wsEmpty = !(workspace && workspace.getAllBlocks && workspace.getAllBlocks(false).length > 0);
+    if (wsEmpty && !comps.length && !parsed.onboardLedOn && !bad.length) {
+      say(pico.cx, vy1 + 20, 20, pal.hint, 'MicroPython ブロックを追加すると');
+      say(pico.cx, vy1 + 48, 20, pal.hint, 'ブレッドボード配線図が表示されます');
       vy1 += 72;
     }
+    // 部品画像の帰属（Fritzing の Pico は CC BY-SA 3.0。図の中に必ず出す）
+    var cr = PARTS['pi-pico'].credit;
+    if (cr) overlay.push('<text class="cv-credit" x="' + r2(vx1 - 8) + '" y="' + r2(vy1 - 6) + '" text-anchor="end" font-size="9.5" fill="' + pal.credit + '">' + cr + '</text>');
 
-    var vw = vx1 - vx, vh = vy1 - vy;
-    var svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + r2(vw) + '" height="' + r2(vh) +
+    var vw = vx1 - vx, vh = vy1 - vy, run = function (f) { return f(); };
+    var svg = '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="' + r2(vw) + '" height="' + r2(vh) +
       '" viewBox="' + r2(vx) + ' ' + r2(vy) + ' ' + r2(vw) + ' ' + r2(vh) + '" font-family="sans-serif">\n' +
-      '<rect x="' + r2(vx) + '" y="' + r2(vy) + '" width="' + r2(vw) + '" height="' + r2(vh) + '" fill="#fbfaf7"/>\n' +
-      board.svg + '\n' + circuit.preSvg + '\n' + pico.svg + '\n' +
-      circuit.partsSvg + '\n' + circuit.wiresSvg + '\n' + overlay.join('\n') + '\n</svg>';
+      '<rect x="' + r2(vx) + '" y="' + r2(vy) + '" width="' + r2(vw) + '" height="' + r2(vh) + '" fill="' + pal.paper + '"/>\n' +
+      '<g class="bb-static">' + board.svg + '\n' + nums + '</g>\n' + L.pre.map(run).join('\n') + '\n' + pico.svg + '\n' +
+      L.parts.map(run).join('\n') + '\n' + wiresSvg + '\n' + overlay.join('\n') + '\n</svg>';
 
     window.__PYCO_BB_CHECKS = {
       picoTop: PICO_TOP, picoBot: PICO_BOT,
       picoTable: pico.table, picoPinTableOk: pico.pinTableOk,
-      checks: circuit.checks
+      checks: verify(L, pico, paths), routeInfo: { cross: R.sol.cross, over: R.sol.over, calls: R.sol.calls, pops: R.sol.pops, cells: R.sol.cells, cols: board.cols }
     };
-
-    return { svg: svg, compCount: comps.length, wireCount: circuit.wireCount };
+    // 点検用：線を着地させてよい点（盤の穴と、盤外モジュールの端子）
+    window.__PYCO_BB_HOLES = Object.keys(P).map(function (r) { return { ref: r, x: P[r].x, y: P[r].y }; });
+    return { svg: svg, compCount: comps.length, wireCount: list.length };
   };
 
   window.__PYCO_BB_ACTIVE = true;

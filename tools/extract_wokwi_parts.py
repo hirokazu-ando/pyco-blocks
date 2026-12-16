@@ -297,6 +297,14 @@ def main():
     )
     body = "window.PYCO_CIRCUIT_PARTS = " + json.dumps(data, ensure_ascii=False) + ";\n"
     OUT.write_text(header + body, encoding="utf-8")
+    # Pico の 絵を Fritzing の Pico W 部品画像に 差し替える（自作 SVG は pi-pico-simple に 残る）
+    try:
+        import sys
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import apply_fritzing_pico
+        apply_fritzing_pico.apply()
+    except Exception as e:                      # 画像が 無い ときは 自作 SVG の まま
+        print("apply_fritzing_pico をスキップ:", e)
 
     # 抽出結果の要約（検証用に stdout へ）
     print("wrote", OUT)

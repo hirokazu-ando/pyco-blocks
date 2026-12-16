@@ -27,3 +27,11 @@ Third-party components:
 wokwi-elements (https://github.com/wokwi/wokwi-elements)
 MIT License, Copyright (c) 2020 Uri Shaked
 Used in js/circuit_viewer.js for component SVG artwork.
+
+Fritzing part graphics — Raspberry Pi Pico W (https://fritzing.org/)
+CC BY-SA 3.0 (https://creativecommons.org/licenses/by-sa/3.0/)
+Authors: Alasdair Allan / Jack Wills (modified by vanepp / Natalie Turner)
+Used in assets/parts/fritzing/ and embedded in js/circuit_parts_data.js ("pi-pico")
+for the Pico artwork of the wiring diagram. This artwork is NOT covered by the MIT
+License above; it remains under CC BY-SA 3.0. The diagram shows the attribution
+"部品画像: Fritzing (CC BY-SA 3.0)".

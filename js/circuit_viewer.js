@@ -742,7 +742,7 @@
         GND: { dx: -38, dy:  -9.5 }, // pin4  GND
         IN2: { dx: -38, dy:  47.5 }, // pin7  2A
         VS:  { dx: -38, dy:  66.5 }, // pin8  Vcc2 外部電源(vext)
-        VSS: { dx:  38, dy: -66.5 }, // pin16 Vcc1 外部電源(vext)
+        VSS: { dx:  38, dy: -66.5 }, // pin16 Vcc1 Pico の VBUS（5V）
       },
       getPins(compSide) {
         if (compSide === 'left') {
@@ -902,34 +902,24 @@
 </g>`;
       }
     },
-    // ── 外部電源 (回路図電池記号) ─────────────────────────────────────────────
+    // ── 外部電源（卓上の安定化電源の簡単な絵） ───────────────────────────────
     // SERVO/L293D等の外部電源(vext)が必要な場合に自動追加される
-    // GND端子のみPico GNDと接続。V+端子は各コンポーネントの"Vext"スタブと接続する
+    // −端子はPico GNDと接続。＋端子（cx-18, cy+12）は各コンポーネントの vext ピンと橙の線でつなぐ
     EXTPWR: {
-      pins: { GND: { dx: 0, dy: 30 } },
+      noSideFlip: true,
+      pins: { GND: { dx: 18, dy: 30 } },
       draw(cx, cy) {
         return `<g>
-  <!-- V+ 端子線 -->
-  <line x1="${cx}" y1="${cy - 30}" x2="${cx}" y2="${cy - 20}" stroke="#ff8f00" stroke-width="2"/>
-  <circle cx="${cx}" cy="${cy - 30}" r="3" fill="#ffa000" stroke="#e65100" stroke-width="0.5"/>
-  <text x="${cx + 5}" y="${cy - 26}" font-size="10" fill="#ff8f00" font-weight="bold" font-family="sans-serif">V+</text>
-  <!-- 電池セル1: 長線(正極) -->
-  <line x1="${cx - 14}" y1="${cy - 20}" x2="${cx + 14}" y2="${cy - 20}" stroke="#333" stroke-width="2.5"/>
-  <!-- 電池セル1: 短線(負極) -->
-  <line x1="${cx - 8}"  y1="${cy - 12}" x2="${cx + 8}"  y2="${cy - 12}" stroke="#333" stroke-width="4"/>
-  <!-- セル間接続 -->
-  <line x1="${cx}" y1="${cy - 12}" x2="${cx}" y2="${cy - 4}" stroke="#555" stroke-width="1.5"/>
-  <!-- 電池セル2: 長線 -->
-  <line x1="${cx - 14}" y1="${cy - 4}"  x2="${cx + 14}" y2="${cy - 4}"  stroke="#333" stroke-width="2.5"/>
-  <!-- 電池セル2: 短線 -->
-  <line x1="${cx - 8}"  y1="${cy + 4}"  x2="${cx + 8}"  y2="${cy + 4}"  stroke="#333" stroke-width="4"/>
-  <!-- GND 端子線 -->
-  <line x1="${cx}" y1="${cy + 4}" x2="${cx}" y2="${cy + 22}" stroke="#546e7a" stroke-width="2"/>
-  <text x="${cx + 4}" y="${cy + 20}" font-size="10" fill="#546e7a" font-weight="bold" font-family="sans-serif">−</text>
-  <!-- GND ピン (配線接続点 → Pico GND) -->
-  <line x1="${cx}" y1="${cy + 22}" x2="${cx}" y2="${cy + 30}" stroke="#546e7a" stroke-width="1.5"/>
-  <circle cx="${cx}" cy="${cy + 30}" r="3" fill="#c8a86e" stroke="#8a7040" stroke-width="0.5"/>
-  <text x="${cx}" y="${cy + 44}" text-anchor="middle" class="cv-lbl">Ext. Power</text>
+  <rect x="${cx - 34}" y="${cy - 24}" width="68" height="46" rx="4" fill="#e9ecef" stroke="#5d6570" stroke-width="2"/>
+  <rect x="${cx - 28}" y="${cy - 19}" width="36" height="17" rx="2" fill="#14181d"/>
+  <text x="${cx - 10}" y="${cy - 6}" text-anchor="middle" font-size="11" font-weight="bold" fill="#5dffa0" font-family="monospace">5.0V</text>
+  <circle cx="${cx + 16}" cy="${cy - 11}" r="4.5" fill="#4d555f"/><circle cx="${cx + 27}" cy="${cy - 11}" r="4.5" fill="#4d555f"/>
+  <text x="${cx - 6}" y="${cy + 16}" text-anchor="middle" font-size="10" fill="#c62828" font-weight="bold">＋</text>
+  <text x="${cx + 7}" y="${cy + 16}" text-anchor="middle" font-size="10" fill="#24272c" font-weight="bold">−</text>
+  <circle class="psu-term" cx="${cx - 18}" cy="${cy + 12}" r="5" fill="#d22f2f" stroke="#8e1b1b"/>
+  <line x1="${cx + 18}" y1="${cy + 12}" x2="${cx + 18}" y2="${cy + 30}" stroke="#24272c" stroke-width="2"/>
+  <circle class="psu-term" cx="${cx + 18}" cy="${cy + 12}" r="5" fill="#24272c" stroke="#000000"/>
+  <text x="${cx}" y="${cy - 32}" text-anchor="middle" class="cv-lbl">安定化電源（モーター用）</text>
 </g>`;
       }
     },
@@ -1031,7 +1021,9 @@
         } else if (['pico_dcmotor_run','pico_dcmotor_run_val','pico_dcmotor_stop'].includes(t)) {
           const in1=gf('IN1'), in2=gf('IN2'), en=b.getFieldValue('EN');
           add('l293d_'+in1+'_'+in2, 'L293D',
-            { VSS:{vext:true}, EN:en?{gp:en}:null, IN1:{gp:in1}, IN2:{gp:in2}, GND:{gnd:true}, VS:{vext:true} });
+            { VSS:{vbus:true}, EN:en?{gp:en}:{vbus:true}, IN1:{gp:in1}, IN2:{gp:in2}, GND:{gnd:true}, VS:{vext:true} });
+          // 「止める」ブロックには EN 欄がない。先に出てきても、あとの「回す」ブロックの EN を使う
+          comps.forEach(function (c) { if (en && c.compId === 'l293d_' + gf('IN1') + '_' + gf('IN2') && !(c.pins.EN && c.pins.EN.gp)) c.pins.EN = { gp: en }; });
 
         } else if (['pico_stepper_step','pico_stepper_angle'].includes(t)) {
           const in1=gf('IN1'), in2=gf('IN2'), in3=gf('IN3'), in4=gf('IN4');
@@ -1567,10 +1559,10 @@
     // 通常配線と同じ縦トラックL字 Manhattan。Pico/コンポーネント本体を横切る場合は上下ラップ。
     //   同側: cpX,cpY → trackX,cpY → trackX,epY → epX,epY
     //   反対側: cpX,cpY → cpX,wrapY → trackX,wrapY → trackX,epY → epX,epY
-    // trackX = EXTPWR の左 14px (全 vext ピンで共通、同電位なので重なり可)
+    // trackX = EXTPWR の左の外 (全 vext ピンで共通、同電位なので重なり可)
     const extpwrComp = comps.find(c => c.type === 'EXTPWR');
     if (extpwrComp) {
-      const epX = extpwrComp.cx, epY = extpwrComp.cy - 30;
+      const epX = extpwrComp.cx - 18, epY = extpwrComp.cy + 12;   // 赤（＋）の端子
       const vextPins = [];
       // 配線が回避すべきコンポーネント本体 (vext を持つコンポ自身も含む)
       // cellWidth を本体水平範囲、cellHeight (なければ180) を垂直範囲として扱う
@@ -1591,7 +1583,7 @@
           vextPins.push({ cpX: comp.cx + sp.dx * sideFlip, cpY: comp.cy + sp.dy, ownerComp: comp });
         });
       });
-      const trackX = epX - 14;
+      const trackX = epX - 26;   // 箱の左の外
       // 既存ラップワイヤーの最外Yより外側にvextラップトラックを置く
       const maxTopY = topWraps.length ? PY - 12 - (topWraps.length - 1) * 12 - 12 : PY - 12;
       const maxBotY = botWraps.length ? PY + PH + 12 + (botWraps.length - 1) * 12 + 12 : PY + PH + 12;
