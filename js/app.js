@@ -8963,9 +8963,12 @@ document.addEventListener('DOMContentLoaded', function() {
       if (b) b.addEventListener('click', function() {
         if (!body.classList.contains('mobile-mode')) return;
         const isGame = (typeof currentMode !== 'undefined') && currentMode === 'game';
-        const isMbSim = id === 'btn-run' && currentBoard === 'microbit' &&
-          !(typeof PicoSerial !== 'undefined' && PicoSerial.isConnected());
-        setPane((isGame || isMbSim) ? 'blocks' : 'code');
+        const serialOn = typeof PicoSerial !== 'undefined' && PicoSerial.isConnected();
+        const isMbSim = id === 'btn-run' && currentBoard === 'microbit' && !serialOn;
+        // PoliviaBot のシミュレータ：コースも「ブロック」タブ側 → 切り替えない
+        //（スマホで実行するとコードの画面へ移り、ロボットが走るのが見えなかった）
+        const isPvbSim = !serialOn && pvbSimActive();
+        setPane((isGame || isMbSim || isPvbSim) ? 'blocks' : 'code');
       });
     });
 
