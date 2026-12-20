@@ -3,6 +3,7 @@ const PicoSerial = (() => {
   let port   = null;
   let writer = null;
   let lastInfo = null;   // 直近に接続したポートの USB 情報（再接続でダイアログ無し復帰に使う）
+  let lastWifi = '';     // 直近に Wi-Fi でつないだつなぎ番号（再接続に使う）
 
   // --- シリアルモニター状態 ---
   let monitorReader = null;
@@ -38,10 +39,26 @@ const PicoSerial = (() => {
     try { lastInfo = port.getInfo(); } catch (_) { lastInfo = null; }
   }
 
+  // --- Wi-Fi でつなぐ（Pico W・中継経由。wifi_link.js が WebSocket を port の形にする） ---
+  // iPhone・iPad など USB でつなげないブラウザ向け。以後の実行・停止・書き込みは USB と同じ手順。
+  async function connectWifi(code, onLost, pass) {
+    if (typeof PycoWifi === 'undefined') throw new Error('Wi-Fi でつなぐ部品が読みこまれていません');
+    await disconnect();
+    port = await PycoWifi.open(code, onLost, pass);
+    writer = port.writable.getWriter();
+    lastInfo = null;
+    lastWifi = PycoWifi.normalizeCode(code);
+  }
+  function isWifi() { return !!(port && port.wifi); }
+
   // --- 再接続：Pico を抜き差ししたあとダイアログ無しで接続し直す ---
   // 既に許可済みのポート（getPorts）を直接開くため、ポート選択ダイアログが出ない。
   // 抜線後に port が残って「接続済み」誤判定のままになる場合に備え、先に確実に閉じる。
   async function reconnect() {
+    if (lastWifi && (isWifi() || !('serial' in navigator))) {
+      await stopMonitor();
+      return connectWifi(lastWifi);
+    }
     if (!('serial' in navigator)) {
       throw new Error('Web Serial API 非対応です。Chrome または Edge をお使いください。');
     }
@@ -390,6 +407,6 @@ const PicoSerial = (() => {
     }
   }
 
-  return { connect, reconnect, disconnect, isConnected, stopCode, runCode, writeMainPy,
+  return { connect, connectWifi, isWifi, reconnect, disconnect, isConnected, stopCode, runCode, writeMainPy,
            startMonitor, stopMonitor, isMonitoring, enterBootloader, wipeFiles };
 })();

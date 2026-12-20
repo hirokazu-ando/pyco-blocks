@@ -1,0 +1,18 @@
+{
+  "_comment": "tools/build_wifi_uf2.py が生成する。手で編集しない。",
+  "boards": [
+    {
+      "id": "UME_WIFI_PICO_W",
+      "robot": "UME",
+      "name": "PoliviaBot UME（Pico W・Wi-Fi つき）",
+      "chip": "RP2040",
+      "hint": "Pico W に MicroPython と Wi-Fi のしくみを一度に入れる。iPhone・iPad から Wi-Fi で動かすときはこれ。",
+      "usbPid": "0x0003",
+      "file": "UME_WIFI_PICO_W-20260824-v1.29.0.uf2",
+      "version": "1.29.0",
+      "date": "20260824",
+      "size": 1876992,
+      "sha256": "d66e497ab69fb7182d8f7c9a80d253eb36d0b919a7acc36f5dbef504a9d4b03c"
+    }
+  ]
+}

@@ -5480,8 +5480,8 @@ document.addEventListener('DOMContentLoaded', function() {
           note.appendChild(fwLink);
         } else {
           note.textContent = 'Pico がなくても、ブロック → コード → 配線図 までは試せます。' +
-            '動かすには Pico と USB ケーブル（データ通信ができるもの）が要ります。' +
-            'この端末（スマホ・タブレットなど）ではつなげません。つなぐのはパソコンの Chrome か Edge から。' +
+            'この端末（スマホ・タブレットなど）は USB ではつなげません。' +
+            'Pico W なら、家の Wi-Fi につないで［メニュー］の［Wi-Fi］からつなげます。' +
             '機械なしで動きを試すなら Python モードへ';
         }
       } else if (key === 'microbit') {
@@ -5796,11 +5796,12 @@ document.addEventListener('DOMContentLoaded', function() {
   function noSerialMessage() {
     return currentBoard === 'microbit'
       ? 'このブラウザは micro:bit につなげません（パソコンの Chrome か Edge ならつなげます）。画面の micro:bit（シミュレータ）は［▶ 実行］で動かせます。'
-      : 'このブラウザは Pico につなげません。Pico を動かすときは、パソコンの Chrome か Edge で開いてください。ここでも、ブロック・Python のコード・配線図は見られます。';
+      : 'このブラウザは USB で Pico につなげません。Pico W なら、家の Wi-Fi につないで［Wi-Fi］からつなげます。USB でつなぐときは、パソコンの Chrome か Edge で開いてください。';
   }
 
   // ===== Web Serial：接続 / 書き込み =====
   const btnConnect   = document.getElementById('btn-connect');
+  const btnWifi      = document.getElementById('btn-wifi');
   const btnReconnect = document.getElementById('btn-reconnect');
   const btnWrite     = document.getElementById('btn-write');
   const statusEl     = document.getElementById('serial-status');
@@ -5829,8 +5830,13 @@ document.addEventListener('DOMContentLoaded', function() {
 
   function updateSerialUI() {
     const connected = PicoSerial.isConnected();
-    btnConnect.textContent = connected ? '切断' : '接続';
-    btnConnect.classList.toggle('connected', connected);
+    const wifi = connected && PicoSerial.isWifi && PicoSerial.isWifi();
+    btnConnect.textContent = connected && !wifi ? '切断' : '接続';
+    btnConnect.classList.toggle('connected', connected && !wifi);
+    if (btnWifi) {
+      btnWifi.textContent = wifi ? '切断' : 'Wi-Fi';
+      btnWifi.classList.toggle('connected', !!wifi);
+    }
     // つないでいない間は、つなぐボタンのまとまりを控えめにし「ボードをつなぐとき」と添える
     // （小学生レビュー k1：機械のない教室で［▶ 実行］と同じ強さに見えて押してしまう）
     const steps = btnConnect.closest('.tb-steps');
@@ -5971,6 +5977,47 @@ document.addEventListener('DOMContentLoaded', function() {
       // 一覧に Pico が出てこない原因の多くは MicroPython 未導入。
       // 失敗をそこで終わらせず、導入ウィザードへ誘導する。
       reportConnectError('接続失敗', e);
+      updateSerialUI();
+    }
+  });
+
+  // Wi-Fi：家の Wi-Fi と中継を通して Pico W につなぐ。同じ Wi-Fi のロボットは自動で見つける
+  if (btnWifi) btnWifi.addEventListener('click', async function() {
+    if (PicoSerial.isConnected()) {
+      await PicoSerial.disconnect();
+      setSerialStatus('切断しました', 'dim');
+      updateSerialUI();
+      return;
+    }
+    setSerialStatus('ロボットを探しています...', 'progress');
+    const code = await PycoWifi.pick();
+    if (code === null) { setSerialStatus('', 'dim'); return; }
+    try {
+      setSerialStatus('Wi-Fi でつないでいます...', 'progress');
+      const onLost = function(msg) {
+        setSerialStatus(msg, 'err');
+        PicoSerial.disconnect().then(updateSerialUI);
+      };
+      // あいことばがあるロボット：覚えているものでだめなら聞く（3回まで）
+      let pass;
+      for (let i = 0; ; i++) {
+        try {
+          await PicoSerial.connectWifi(code, onLost, pass);
+          break;
+        } catch (e) {
+          if (!e.aikotoba || i >= 3) throw e;
+          const who = PycoWifi.nameOf(code);
+          pass = window.prompt(e.message + '\n' + (who ? '「' + who + '」の' : '') + 'あいことばを入れてください。', '');
+          if (pass === null) { setSerialStatus('', 'dim'); updateSerialUI(); return; }
+        }
+      }
+      const nm = PycoWifi.nameOf(code);
+      setSerialStatus(nm ? '「' + nm + '」に接続済み（Wi-Fi）' : '接続済み（Wi-Fi）', 'ok');
+      updateSerialUI();
+    } catch (e) {
+      setSerialStatus('Wi-Fi 接続失敗', 'err');
+      statusEl.title = e.message;
+      showToast('つなげませんでした：' + e.message, { type: 'err' });
       updateSerialUI();
     }
   });
@@ -6158,10 +6205,16 @@ document.addEventListener('DOMContentLoaded', function() {
 
     // シリアル関連ボタン（MicroPython && Web Serial対応のみ表示）
     const showSerial = mode === 'micropython' && hasSerial;
-    ['btn-connect', 'btn-write'].forEach(id => {
+    // Wi-Fi は Pico W だけ（micro:bit は Wi-Fi を持たない）。USB でつなげないブラウザでも出す
+    const showWifi = mode === 'micropython' && currentBoard !== 'microbit' && typeof PycoWifi !== 'undefined';
+    ['btn-connect'].forEach(id => {
       const el = document.getElementById(id);
       if (el) el.style.display = showSerial ? '' : 'none';
     });
+    const elWrite = document.getElementById('btn-write');
+    if (elWrite) elWrite.style.display = (showSerial || showWifi) ? '' : 'none';
+    const elWifi = document.getElementById('btn-wifi');
+    if (elWifi) elWifi.style.display = showWifi ? '' : 'none';
     // 実行・停止は、つなげないブラウザ（iPhone・iPad・Firefox など）でも出す。
     // micro:bit はシミュレータで動き、Pi Pico は押すと「どこまで試せて、何があれば動くか」を知らせる
     // （以前は隠していて、micro:bit のシミュレータをスマホで動かす道が無かった）

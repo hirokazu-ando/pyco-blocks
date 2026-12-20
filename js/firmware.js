@@ -17,6 +17,7 @@ const PicoFirmware = (() => {
   'use strict';
 
   const MANIFEST_URL = 'firmware/manifest.json';
+  const WIFI_MANIFEST_URL = 'firmware/wifi_manifest.json';
   const LS_BOARD     = 'pycoblocks.firmware.board';
   const CREDIT       = 'ファームウェアは MicroPython 公式配布（MIT ライセンス）をそのまま同梱しています。';
   const NUKE_CREDIT  = 'flash_nuke.uf2 は Raspberry Pi 公式配布のビルド済みバイナリ'
@@ -65,7 +66,7 @@ const PicoFirmware = (() => {
       RPI_PICO_W:  'Pico W',
       RPI_PICO2:   'Pico 2',
       RPI_PICO2_W: 'Pico 2 W',
-    }[id] || 'Pico';
+    }[id] || (/_PICO_W$/.test(id) ? 'Pico W' : 'Pico');
   }
 
   async function loadManifest() {
@@ -78,6 +79,17 @@ const PicoFirmware = (() => {
         wireless: isWireless(b.id),
         uf2Url:   'firmware/' + b.file,
       }));
+      // Wi-Fi つき（MicroPython ＋ Wi-Fi のファイル一式を1つにした UF2。tools/build_wifi_uf2.py が作る）
+      // 一覧の先頭に置く。読めなくても、ふつうの MicroPython はそのまま選べる
+      try {
+        const w = await fetch(WIFI_MANIFEST_URL, { cache: 'no-cache' });
+        if (w.ok) {
+          const wm = await w.json();
+          boards = (wm.boards || []).map(b => Object.assign({}, b, {
+            wireless: true, uf2Url: 'firmware/' + b.file,
+          })).concat(boards);
+        }
+      } catch (_) {}
     } catch (_) {
       // ローカルのファイルを直接開いたときなど。手順の案内だけは出せるようにする。
       manifest = null;
