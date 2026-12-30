@@ -56,6 +56,24 @@ document.addEventListener('DOMContentLoaded', function() {
     try { KbNav.registerKeyboardNavigationStyles(); }
     catch (e) { console.warn('[kbnav] register', e); }
   }
+  // ゴミ箱の上で放したブロックは、近くのブロックにつながずに捨てる。
+  // Blockly 12.5.1 は「つないでから消す」ので、つなぎ先に入っていた別のブロックまで一緒に消えていた。
+  const DragProto = Blockly.dragging?.BlockDragStrategy?.prototype;
+  if (DragProto && DragProto.endDrag) {
+    const endDrag = DragProto.endDrag;
+    DragProto.endDrag = function(e) {
+      try {
+        const area = this.connectionCandidate && e && this.workspace.getDragTarget(e);
+        const canDelete = area && this.workspace.getComponentManager()
+          .hasCapability(area.id, Blockly.ComponentManager.Capability.DELETE_AREA);
+        if (canDelete && area.wouldDelete(this.block.getRootBlock())) {
+          this.connectionPreviewer?.hidePreview();
+          this.connectionCandidate = null;
+        }
+      } catch (err) { console.warn('[trash]', err); }
+      return endDrag.apply(this, arguments);
+    };
+  }
   const workspace = Blockly.inject('blockly-div', {
     toolbox: document.getElementById('toolbox-python'),
     theme: pcbTheme,
