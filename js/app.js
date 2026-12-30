@@ -5932,6 +5932,21 @@ document.addEventListener('DOMContentLoaded', function() {
     hintFirmware(f.fw);
   }
 
+  // つないだあとの失敗（実行・停止・書き込み）を知らせる。USB が抜けたときは英語の例外を見せず、
+  // 接続を手放して［接続］を押せる状態に戻す。
+  async function reportSerialError(head, e) {
+    if (!PicoSerial.isLost(e)) {
+      setSerialStatus(head + ': ' + e.message, 'err');
+      return;
+    }
+    await PicoSerial.dropLost();
+    const text = 'USB の接続が切れました。挿し直して、もう一度［接続］を押してください。';
+    setSerialStatus('USB の接続が切れました', 'err');
+    statusEl.title = text;
+    showToast(text, { type: 'err' });
+    updateSerialUI();
+  }
+
   // 「再接続」は一度つないで許可したポートがあるときだけ意味がある。
   // 一度もつないでいないのに押せると「接続」との違いが分からないので、その間は隠す。
   //   許可済みのポートは USB のベンダー ID で今のボードの分だけ数える（Pico の許可が残っていると、
@@ -6017,7 +6032,7 @@ document.addEventListener('DOMContentLoaded', function() {
     try {
       await PicoSerial.runCode(code, msg => setSerialStatus(msg, 'progress'), appendMonitor);
     } catch (e) {
-      setSerialStatus('実行エラー: ' + e.message, 'err');
+      await reportSerialError('実行エラー', e);
     } finally {
       updateSerialUI();
       btnConnect.disabled = false;
@@ -6030,7 +6045,7 @@ document.addEventListener('DOMContentLoaded', function() {
       await PicoSerial.stopCode();
       setSerialStatus('■ 止めました', 'dim');
     } catch (e) {
-      setSerialStatus('停止エラー: ' + e.message, 'err');
+      await reportSerialError('停止エラー', e);
     }
   });
 
@@ -6042,7 +6057,7 @@ document.addEventListener('DOMContentLoaded', function() {
       await PicoSerial.writeMainPy(code, msg => setSerialStatus(msg, 'progress'));
       setSerialStatus('書き込み完了', 'ok');
     } catch (e) {
-      setSerialStatus('書き込みエラー: ' + e.message, 'err');
+      await reportSerialError('書き込みエラー', e);
     } finally {
       updateSerialUI();
       btnConnect.disabled = false;
@@ -7236,7 +7251,7 @@ document.addEventListener('DOMContentLoaded', function() {
       await PicoSerial.stopCode();
       setSerialStatus('■ センサーモニターを止めました', 'dim');
     } catch (e) {
-      setSerialStatus('停止エラー: ' + e.message, 'err');
+      await reportSerialError('停止エラー', e);
     }
   }
   async function startMbSensorMonitor(list) {
@@ -7248,7 +7263,7 @@ document.addEventListener('DOMContentLoaded', function() {
     try {
       await PicoSerial.runCode(code, msg => setSerialStatus(msg, 'progress'), appendMonitor);
     } catch (e) {
-      setSerialStatus('実行エラー: ' + e.message, 'err');
+      await reportSerialError('実行エラー', e);
     } finally {
       setSensorMonRunning(false);
       updateSerialUI();

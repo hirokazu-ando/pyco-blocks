@@ -81,6 +81,23 @@ const PicoSerial = (() => {
 
   function isConnected() { return !!port; }
 
+  // --- 使っている途中で USB が抜けたか ---
+  // 抜けると read / write が NetworkError（The device has been lost.）になる。
+  // 何も実行していない間に抜けたときは、次に使うまで例外が出ず port.readable が null になる。
+  function isLost(e) {
+    if (!port) return false;
+    return (e && (e.name === 'NetworkError' || /device has been lost/i.test(e.message || ''))) ||
+           port.connected === false || !port.readable;
+  }
+
+  // 抜けたポートを手放す。close() が失敗しても port を残さない（残すと「接続済み」のままになり、
+  // 挿し直したあと［接続］を押せない）。
+  async function dropLost() {
+    await disconnect();
+    writer = null;
+    port = null;
+  }
+
   // --- 低レベル書き込み ---
   // drain() を廃止：reader ロック競合の原因だったため sleep() のみでタイミング管理
 
@@ -390,6 +407,6 @@ const PicoSerial = (() => {
     }
   }
 
-  return { connect, reconnect, disconnect, isConnected, stopCode, runCode, writeMainPy,
+  return { connect, reconnect, disconnect, isConnected, isLost, dropLost, stopCode, runCode, writeMainPy,
            startMonitor, stopMonitor, isMonitoring, enterBootloader, wipeFiles };
 })();
